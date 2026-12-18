@@ -2,7 +2,13 @@ import { useRef, useState } from 'react'
 import { Cloud, CloudOff, DatabaseBackup, Download, Save, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
-import { cloudTest, getCloudConfig, isCloudOn, setCloudConfig } from '@/lib/cloud'
+import {
+  cloudTest,
+  getCloudConfig,
+  isCloudConfiguredByEnv,
+  isCloudOn,
+  setCloudConfig,
+} from '@/lib/cloud'
 import { todayISO } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -41,6 +47,7 @@ export default function GeneralSettings() {
 
   // ---- Cloud sync (multi-device) ----
   const cfg = getCloudConfig()
+  const cloudConfiguredByEnv = isCloudConfiguredByEnv()
   const [cloudForm, setCloudForm] = useState({ url: cfg?.url ?? '', anonKey: cfg?.anonKey ?? '' })
   const [cloudOn, setCloudOn] = useState(isCloudOn())
   const [testing, setTesting] = useState(false)
@@ -211,12 +218,16 @@ export default function GeneralSettings() {
               <div>
                 <p className="text-sm font-semibold text-primary">Cloud sync is ON</p>
                 <p className="text-sm text-muted-foreground">
-                  Connected to {getCloudConfig()?.url}. All devices that log in share the same data.
+                  {cloudConfiguredByEnv
+                    ? 'Configured by deployment environment variables and available on all devices.'
+                    : `Connected to ${getCloudConfig()?.url}. All devices that log in share the same data.`}
                 </p>
               </div>
-              <Button variant="outline" onClick={disconnectCloud}>
-                <CloudOff className="size-4" /> Disconnect
-              </Button>
+              {!cloudConfiguredByEnv && (
+                <Button variant="outline" onClick={disconnectCloud}>
+                  <CloudOff className="size-4" /> Disconnect
+                </Button>
+              )}
             </div>
           ) : (
             <form onSubmit={saveCloud} className="space-y-4">

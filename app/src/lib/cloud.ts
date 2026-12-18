@@ -12,7 +12,24 @@ export interface CloudConfig {
 
 const CONFIG_KEY = 'kikundi-cloud-config'
 
+function getEnvCloudConfig(): CloudConfig | null {
+  const url = import.meta.env.VITE_SUPABASE_URL?.trim()
+  const anonKey = (
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ??
+    import.meta.env.VITE_SUPABASE_ANON_KEY
+  )?.trim()
+  if (!url || !anonKey) return null
+  return { url: url.replace(/\/+$/, ''), anonKey }
+}
+
+export function isCloudConfiguredByEnv(): boolean {
+  return getEnvCloudConfig() !== null
+}
+
 export function getCloudConfig(): CloudConfig | null {
+  const envConfig = getEnvCloudConfig()
+  if (envConfig) return envConfig
+
   try {
     const raw = localStorage.getItem(CONFIG_KEY)
     if (!raw) return null
