@@ -12,6 +12,8 @@ export const ROLE_LABELS: Record<Role, string> = {
   accountant: 'Accountant',
 }
 
+export const CLOUD_SESSION_REPLACED_EVENT = 'kikundi-cloud-session-replaced'
+
 export interface AuthCtx {
   role: Role
   memberId?: string // set when a member (not the manager) logged in

@@ -23,8 +23,8 @@ import type {
 import { todayISO, uid } from '@/lib/format'
 import { DEFAULT_ACCOUNTS, LEGACY_TYPE_MAP } from '@/lib/accounting'
 import { loanInterestDue, loanLatePenalty, loanOutstanding } from '@/lib/loan'
-import { loadSession } from '@/lib/auth'
-import { cloudLoad, cloudSaveDebounced, isCloudOn } from '@/lib/cloud'
+import { CLOUD_SESSION_REPLACED_EVENT, loadSession } from '@/lib/auth'
+import { cloudLoad, cloudSaveDebounced, cloudSessionValid, isCloudOn } from '@/lib/cloud'
 import {
   dbKey,
   loadRegistry,
@@ -606,6 +606,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    let checkingToken: string | null = null
+
+    const validateSession = async () => {
+      const session = loadSession()
+      const token = session?.cloudToken
+      if (!token || !isCloudOn() || token === checkingToken) return
+
+      checkingToken = token
+      try {
+        const valid = await cloudSessionValid(token)
+        if (active && !valid && loadSession()?.cloudToken === token) {
+          window.dispatchEvent(new Event(CLOUD_SESSION_REPLACED_EVENT))
+        }
+      } catch (error) {
+        if (active) console.error('Could not verify the cloud session; will retry.', error)
+      } finally {
+        if (checkingToken === token) checkingToken = null
+      }
+    }
+
+    void validateSession()
+    const intervalId = window.setInterval(() => void validateSession(), 10000)
+    return () => {
+      active = false
+      window.clearInterval(intervalId)
+    }
   }, [])
 
   // Post due recurring journal entries + generate mandatory monthly obligations.

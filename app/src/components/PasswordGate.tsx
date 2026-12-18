@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Lock, MailCheck, Sprout, UserRoundCog } from 'lucide-react'
 import { useStore, freshDb, DEFAULT_GENERAL_SETTINGS, DEFAULT_MICRO_SETTINGS } from '@/lib/store'
 import { findLoginTarget, findPhone, dbKey, loadRegistry, newAccountId, registerAccount } from '@/lib/accounts'
@@ -7,11 +7,15 @@ import {
   cloudLogin,
   cloudLookup,
   cloudRegister,
+  cloudTest,
+  getCloudConfig,
   isCloudOn,
   newSalt,
+  setCloudConfig,
 } from '@/lib/cloud'
 import {
   AuthProvider,
+  CLOUD_SESSION_REPLACED_EVENT,
   clearSession,
   loadSession,
   saveSession,
@@ -43,12 +47,32 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [checking, setChecking] = useState(false)
+  const [showCloudSetup, setShowCloudSetup] = useState(false)
+  const [cloudForm, setCloudForm] = useState(() => {
+    const config = getCloudConfig()
+    return { url: config?.url ?? '', anonKey: config?.anonKey ?? '' }
+  })
 
   // setup wizard state
   const [setup, setSetup] = useState(emptySetup)
   const [setupStep, setSetupStep] = useState<'form' | 'verify'>('form')
   const [sentCode, setSentCode] = useState('')
   const [codeInput, setCodeInput] = useState('')
+
+  useEffect(() => {
+    const handleSessionReplaced = () => {
+      if (!loadSession()?.cloudToken) return
+      clearSession()
+      setSession(null)
+      setMode('login')
+      setPhone('')
+      setPassword('')
+      setError('This account was signed in on another device. This device has been signed out.')
+    }
+
+    window.addEventListener(CLOUD_SESSION_REPLACED_EVENT, handleSessionReplaced)
+    return () => window.removeEventListener(CLOUD_SESSION_REPLACED_EVENT, handleSessionReplaced)
+  }, [])
 
   if (session) {
     const member = session.memberId
@@ -93,7 +117,11 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
     // the phone number decides which group account to enter
     const target = findLoginTarget(phone)
     if (!target) {
-      setError('No account found with this phone number.')
+      setError(
+        loadRegistry().length === 0
+          ? 'No account is saved on this device. To use an account from another device, set up Cloud Sync and publish it from the original device.'
+          : 'No account found with this phone number.',
+      )
       setChecking(false)
       return
     }
@@ -139,7 +167,9 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
     try {
       const hit = await cloudLookup(phoneNorm)
       if (!hit) {
-        setError('No account found with this phone number.')
+        setError(
+          'No account found in the connected cloud. If this account was created before Cloud Sync was enabled, publish it from the original device first.',
+        )
         setChecking(false)
         return
       }
@@ -326,6 +356,27 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
       setSession(s)
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Cannot reach the cloud server.')
+    }
+    setChecking(false)
+  }
+
+  const connectCloudOnThisDevice = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!cloudForm.url.trim() || !cloudForm.anonKey.trim()) {
+      setError('Enter the Supabase Project URL and anon public key.')
+      return
+    }
+    setChecking(true)
+    setError('')
+    const previousConfig = getCloudConfig()
+    setCloudConfig({ url: cloudForm.url.trim(), anonKey: cloudForm.anonKey.trim() })
+    try {
+      await cloudTest()
+      setShowCloudSetup(false)
+      setError('Cloud connected on this device. Enter your phone number and password to sign in.')
+    } catch (err) {
+      setCloudConfig(previousConfig)
+      setError(err instanceof Error ? err.message : 'Could not connect to the cloud.')
     }
     setChecking(false)
   }
@@ -572,7 +623,46 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
             {checking ? 'Checking…' : 'Log in'}
           </Button>
         </form>
+        {showCloudSetup && (
+          <form onSubmit={connectCloudOnThisDevice} className="mt-4 space-y-3 rounded-lg border p-4">
+            <p className="text-xs text-muted-foreground">
+              Enter the same Supabase Project URL and anon public key used by the original device.
+            </p>
+            <div className="space-y-2">
+              <Label htmlFor="login-cloud-url">Supabase Project URL</Label>
+              <Input
+                id="login-cloud-url"
+                value={cloudForm.url}
+                onChange={(e) => setCloudForm((f) => ({ ...f, url: e.target.value }))}
+                placeholder="https://abcdefgh.supabase.co"
+                autoComplete="url"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="login-cloud-key">Anon (public) key</Label>
+              <Input
+                id="login-cloud-key"
+                value={cloudForm.anonKey}
+                onChange={(e) => setCloudForm((f) => ({ ...f, anonKey: e.target.value }))}
+                autoComplete="off"
+              />
+            </div>
+            <Button type="submit" className="w-full" disabled={checking}>
+              {checking ? 'Connecting…' : 'Connect cloud'}
+            </Button>
+          </form>
+        )}
         <div className="mt-5 text-center">
+          <button
+            type="button"
+            onClick={() => {
+              setShowCloudSetup((show) => !show)
+              setError('')
+            }}
+            className="mb-3 block w-full text-center text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            {showCloudSetup ? 'Hide cloud setup' : 'Set up Cloud Sync on this device'}
+          </button>
           <button
             type="button"
             onClick={() => {

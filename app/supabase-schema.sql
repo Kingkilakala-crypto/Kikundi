@@ -1,5 +1,6 @@
 -- Kikundi Microfinance — cloud sync schema for Supabase
--- Run this whole file once in: Supabase Dashboard → SQL Editor → New query → Run
+-- Run this whole file in: Supabase Dashboard → SQL Editor → New query → Run
+-- Re-run it when this schema is updated to apply new cloud-sync behavior.
 --
 -- How it stays safe: the anon (public) API key can ONLY call the functions below.
 -- The tables themselves are locked by Row Level Security with no policies,
@@ -37,6 +38,21 @@ create table if not exists public.kikundi_sessions (
   member_id text,
   created_at timestamptz not null default now()
 );
+
+-- Keep only the newest existing session before enforcing one active device per account.
+with ranked_sessions as (
+  select token, row_number() over (
+    partition by account_id
+    order by created_at desc, token desc
+  ) as session_rank
+  from public.kikundi_sessions
+)
+delete from public.kikundi_sessions s
+using ranked_sessions r
+where s.token = r.token and r.session_rank > 1;
+
+create unique index if not exists kikundi_sessions_one_per_account
+  on public.kikundi_sessions (account_id);
 
 alter table public.kikundi_accounts enable row level security;
 alter table public.kikundi_logins enable row level security;
@@ -99,6 +115,8 @@ begin
   if not l.active then
     return json_build_object('error', 'inactive');
   end if;
+  perform 1 from public.kikundi_accounts where id = l.account_id for update;
+  delete from public.kikundi_sessions where account_id = l.account_id;
   select * into a from public.kikundi_accounts where id = l.account_id;
   insert into public.kikundi_sessions (account_id, role, member_id)
   values (l.account_id, case when l.kind = 'admin' then 'master' else l.role end, l.member_id)
@@ -180,6 +198,15 @@ begin
   select * into a from public.kikundi_accounts where id = s.account_id;
   return json_build_object('account_id', a.id, 'account_name', a.name, 'data', a.data);
 end;
+$$;
+
+-- Check whether a device's single active session is still valid.
+create or replace function public.kikundi_session_valid(p_token uuid)
+returns boolean
+language sql security definer set search_path = public as $$
+  select exists (
+    select 1 from public.kikundi_sessions where token = p_token
+  );
 $$;
 
 -- add or update a member's login (elevated roles of the same account only)

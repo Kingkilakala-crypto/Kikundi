@@ -152,6 +152,10 @@ export function cloudLoad(token: string): Promise<CloudLoadResult | null> {
   return rpc<CloudLoadResult | null>('kikundi_load', { p_token: token })
 }
 
+export function cloudSessionValid(token: string): Promise<boolean> {
+  return rpc<boolean>('kikundi_session_valid', { p_token: token })
+}
+
 export function cloudSave(token: string, data: Database): Promise<boolean> {
   return rpc<boolean>('kikundi_save', { p_token: token, p_data: data })
 }
