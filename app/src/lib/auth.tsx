@@ -5,7 +5,7 @@ import type { MemberRole } from '@/types'
 export type Role = 'master' | MemberRole
 
 export const ROLE_LABELS: Record<Role, string> = {
-  master: 'Manager',
+  master: 'Admin',
   member: 'Normal member',
   chairperson: 'Chairperson',
   secretary: 'Secretary',
@@ -47,6 +47,7 @@ const SESSION_KEY = 'kikundi-auth-v2'
 export interface StoredSession {
   role: Role
   memberId?: string
+  accountId?: string // which group account this session belongs to
 }
 
 export function loadSession(): StoredSession | null {

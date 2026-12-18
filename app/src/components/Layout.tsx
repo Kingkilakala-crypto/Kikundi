@@ -25,9 +25,17 @@ import {
   HandCoins,
   Wallet,
   LogOut,
+  Menu,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth, ROLE_LABELS } from '@/lib/auth'
+import { useStore } from '@/lib/store'
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 
 const ACCOUNTING_PATHS = ['/accounts', '/expenses', '/journal', '/suppliers', '/customers']
 const REPORT_PATHS = ['/reports']
@@ -70,6 +78,16 @@ const mobileNav = [
   { to: '/staff', label: 'Staff', icon: UserCog },
 ]
 
+/** Every destination, grouped for the phone drawer — mirrors the desktop sidebar. */
+const drawerSections = [
+  { label: '', links: [{ to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true }] },
+  { label: 'Settings', links: settingsChildren },
+  { label: 'Loan Manager', links: managerChildren },
+  { label: 'Accounting', links: accountingChildren },
+  { label: 'Financial Report', links: reportChildren },
+  { label: '', links: [{ to: '/staff', label: 'Staff', icon: UserCog }] },
+]
+
 const COLLAPSE_KEY = 'kikundi-sidebar-collapsed'
 
 function linkClass(isActive: boolean) {
@@ -84,6 +102,8 @@ function linkClass(isActive: boolean) {
 export default function Layout() {
   const { pathname } = useLocation()
   const { role, memberName, logout } = useAuth()
+  const { db } = useStore()
+  const { orgName, logo } = db.settings.general
   const inAccounting = ACCOUNTING_PATHS.some((p) => pathname.startsWith(p))
   const inReports = REPORT_PATHS.some((p) => pathname.startsWith(p))
   const inSettings = SETTINGS_PATHS.some((p) => pathname.startsWith(p))
@@ -95,6 +115,7 @@ export default function Layout() {
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem(COLLAPSE_KEY) === '1',
   )
+  const [navOpen, setNavOpen] = useState(false)
 
   const toggleCollapsed = (v: boolean) => {
     setCollapsed(v)
@@ -110,11 +131,17 @@ export default function Layout() {
         )}
       >
         <div className="flex items-center gap-2.5 px-5 py-6">
-          <span className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Sprout className="size-5" />
-          </span>
+          {logo ? (
+            <img src={logo} alt={orgName} className="size-9 shrink-0 rounded-lg object-cover" />
+          ) : (
+            <span className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Sprout className="size-5" />
+            </span>
+          )}
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold leading-tight tracking-tight">Kikundi</p>
+            <p className="truncate text-sm font-bold leading-tight tracking-tight">
+              {orgName || 'Kikundi'}
+            </p>
             <p className="text-xs text-sidebar-foreground/60">Microfinance System</p>
           </div>
           <button
@@ -300,8 +327,21 @@ export default function Layout() {
 
       {/* Mobile top bar */}
       <div className="fixed inset-x-0 top-0 z-20 flex items-center gap-2 border-b bg-sidebar px-4 py-3 text-sidebar-foreground md:hidden print:hidden">
-        <Sprout className="size-5 text-primary-foreground" />
-        <span className="text-sm font-bold">Kikundi Microfinance</span>
+        <button
+          type="button"
+          onClick={() => setNavOpen(true)}
+          aria-label="Open menu"
+          title="Open menu"
+          className="rounded-md p-1.5 text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        >
+          <Menu className="size-5" />
+        </button>
+        {logo ? (
+          <img src={logo} alt={orgName} className="size-5 rounded object-cover" />
+        ) : (
+          <Sprout className="size-5 text-primary-foreground" />
+        )}
+        <span className="truncate text-sm font-bold">{orgName || 'Kikundi Microfinance'}</span>
         <span className="ml-auto truncate text-xs text-sidebar-foreground/60">
           {memberName} · {ROLE_LABELS[role]}
         </span>
@@ -315,6 +355,49 @@ export default function Layout() {
           <LogOut className="size-4" />
         </button>
       </div>
+
+      {/* Phone drawer — the full navigation, like the desktop sidebar */}
+      <Sheet open={navOpen} onOpenChange={setNavOpen}>
+        <SheetContent
+          side="left"
+          className="w-72 gap-0 overflow-y-auto bg-sidebar p-0 text-sidebar-foreground md:hidden"
+        >
+          <SheetHeader className="flex-row items-center gap-2.5 border-b border-sidebar-border px-5 py-5">
+            {logo ? (
+              <img src={logo} alt={orgName} className="size-8 shrink-0 rounded-lg object-cover" />
+            ) : (
+              <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <Sprout className="size-4" />
+              </span>
+            )}
+            <SheetTitle className="truncate text-sm font-bold text-sidebar-foreground">
+              {orgName || 'Kikundi Microfinance'}
+            </SheetTitle>
+          </SheetHeader>
+          <nav className="space-y-1 px-3 py-3" onClick={() => setNavOpen(false)}>
+            {drawerSections.map((section, i) => (
+              <div key={i} className={cn(i > 0 && 'mt-3')}>
+                {section.label && (
+                  <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/50">
+                    {section.label}
+                  </p>
+                )}
+                {section.links.map(({ to, label, icon: Icon, ...rest }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    end={'end' in rest && rest.end}
+                    className={({ isActive }) => linkClass(isActive)}
+                  >
+                    <Icon className="size-[18px]" />
+                    {label}
+                  </NavLink>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </SheetContent>
+      </Sheet>
 
       <div
         className={cn(

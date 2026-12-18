@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog, PageHeader } from '@/components/common'
 
 export default function GeneralSettings() {
-  const { db, updateGeneralSettings, importDb, resetAll } = useStore()
+  const { db, accountId, updateGeneralSettings, importDb, resetAll } = useStore()
   const g = db.settings.general
 
   // ---- Kikundi profile (local state, committed on Save) ----
@@ -100,6 +100,13 @@ export default function GeneralSettings() {
         <CardContent>
           <form onSubmit={save} className="space-y-5">
             <div className="grid gap-5 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="gs-accid">Account ID</Label>
+                <Input id="gs-accid" value={accountId} readOnly disabled />
+                <p className="text-xs text-muted-foreground">
+                  Unique ID of this group account on this device.
+                </p>
+              </div>
               <div className="space-y-2">
                 <Label htmlFor="gs-name">Kikundi / organisation name *</Label>
                 <Input id="gs-name" value={form.orgName} onChange={set('orgName')} />

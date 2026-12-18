@@ -182,7 +182,7 @@ export default function Staff() {
             <DialogTitle>{editing ? 'Edit staff record' : 'Add staff member'}</DialogTitle>
           </DialogHeader>
           <form onSubmit={submit} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="st-name">Full name *</Label>
                 <Input
@@ -202,7 +202,7 @@ export default function Staff() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="st-phone">Phone</Label>
                 <Input
@@ -222,7 +222,7 @@ export default function Staff() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="st-salary">Monthly salary (TZS)</Label>
                 <Input

@@ -381,7 +381,7 @@ export default function LoanDisbursements() {
                 placeholder="e.g. Boda boda purchase"
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>Principal (TZS) *</Label>
                 <NumInput min="0" step="any" value={editPrincipal} onValue={setEditPrincipal} />

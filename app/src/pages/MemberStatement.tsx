@@ -883,7 +883,7 @@ export default function MemberStatement() {
                   {fmtMoney(obligationStatus(paying, micro, today).balance)}
                 </span>
               </p>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label>Amount (TZS) *</Label>
                   <NumInput min="0" step="any" value={payAmount} onValue={setPayAmount} />
@@ -983,7 +983,7 @@ export default function MemberStatement() {
                 placeholder="e.g. Late meeting attendance"
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>Amount (TZS) *</Label>
                 <NumInput min="0" step="any" value={liabAmount} onValue={setLiabAmount} />
@@ -1120,7 +1120,7 @@ export default function MemberStatement() {
                 placeholder="e.g. Loan balance brought forward"
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>Amount (TZS) *</Label>
                 <NumInput min="0" step="any" value={loanLiabAmount} onValue={setLoanLiabAmount} />

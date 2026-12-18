@@ -288,7 +288,7 @@ export default function LoanApplications() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-3 gap-3 text-sm">
+                  <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                     <div>
                       <p className="text-xs text-muted-foreground">Principal</p>
                       <p className="nums font-semibold">{fmtMoney(l.principal)}</p>
@@ -464,7 +464,7 @@ export default function LoanApplications() {
                 </p>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {activeRates.length > 0 ? (
                 <div className="space-y-2">
                   <Label>Interest rate *</Label>
@@ -529,7 +529,7 @@ export default function LoanApplications() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="l-date">Application date *</Label>
                 <Input

@@ -154,6 +154,16 @@ export interface GeneralSettings {
   tin: string // tax identification number
   foundedAt: string // ISO date
   chairperson: string
+  logo?: string // image data URL shown in the sidebar brand
+}
+
+/** The group's admin account — created on the setup page, logs in with phone + password. */
+export interface AdminAccount {
+  fullName: string
+  phone: string // used to log in
+  email: string // receives the verification code
+  password: string // SHA-256 hash, never plain text
+  createdAt: string // ISO date
 }
 
 export type InterestFormula = 'reducing' | 'flat'
@@ -273,6 +283,7 @@ export interface Database {
   obligations: Obligation[]
   contributions: CommunityContribution[]
   pendingPayments: PendingPayment[]
+  admin?: AdminAccount
 }
 
 /** A payment recorded by a normal member — not posted to the books until an

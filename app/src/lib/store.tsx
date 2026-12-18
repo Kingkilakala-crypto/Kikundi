@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type {
   Account,
+  AdminAccount,
   Attachment,
   CommunityContribution,
   Contact,
@@ -22,8 +23,15 @@ import type {
 import { todayISO, uid } from '@/lib/format'
 import { DEFAULT_ACCOUNTS, LEGACY_TYPE_MAP } from '@/lib/accounting'
 import { loanInterestDue, loanLatePenalty, loanOutstanding } from '@/lib/loan'
-
-const STORAGE_KEY = 'kikundi-db-v1'
+import { loadSession } from '@/lib/auth'
+import {
+  dbKey,
+  loadRegistry,
+  migrateLegacyDb,
+  newAccountId,
+  registerAccount,
+  renameAccount,
+} from '@/lib/accounts'
 
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   orgName: 'Kikundi Microfinance',
@@ -464,12 +472,14 @@ export function normalizeDb(parsed: Partial<Database>): Database {
     obligations: parsed.obligations ?? [],
     contributions: parsed.contributions ?? [],
     pendingPayments: parsed.pendingPayments ?? [],
+    admin: parsed.admin,
   }
 }
 
-function loadDb(): Database {
+function loadDb(accountId: string): Database {
+  if (!accountId) return freshDb()
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(dbKey(accountId))
     if (!raw) return freshDb()
     return normalizeDb(JSON.parse(raw) as Partial<Database>)
   } catch {
@@ -479,6 +489,8 @@ function loadDb(): Database {
 
 export interface Store {
   db: Database
+  accountId: string // the group account currently loaded
+  switchAccount: (accountId: string) => void // load another registered group's data
   addMember: (m: Omit<Member, 'id'>) => void
   updateMember: (id: string, patch: Partial<Member>) => void
   deleteMember: (id: string) => string | null // returns error message or null
@@ -554,6 +566,10 @@ export interface Store {
   waiveLoanInterest: (id: string, date: string) => void // forgive the loan's remaining interest
   waiveLoanPenalty: (id: string) => void // forgive the loan's calculated late penalty
   declareBadDebt: (id: string, date: string) => void // write the loan off as a bad debt
+  setupGroup: (
+    admin: AdminAccount,
+    general: Pick<GeneralSettings, 'orgName' | 'phone' | 'email' | 'foundedAt' | 'logo'>,
+  ) => string // create a fresh account for a new group and its admin — returns the new account ID
   loadDefaultAccounts: () => void
   loadDemo: () => void
   resetAll: () => void
@@ -564,11 +580,15 @@ export interface Store {
 const StoreContext = createContext<Store | null>(null)
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [db, setDb] = useState<Database>(loadDb)
+  const [accountId, setAccountId] = useState(
+    () => loadSession()?.accountId ?? migrateLegacyDb() ?? loadRegistry()[0]?.id ?? '',
+  )
+  const [db, setDb] = useState<Database>(() => loadDb(accountId))
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
-  }, [db])
+    if (!accountId) return
+    localStorage.setItem(dbKey(accountId), JSON.stringify(db))
+  }, [db, accountId])
 
   // Post due recurring journal entries + generate mandatory monthly obligations.
   // Runs once per app start and again on every manual data refresh.
@@ -689,6 +709,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const store = useMemo<Store>(() => ({
     db,
+    accountId,
+
+    switchAccount: (id) => {
+      setAccountId(id)
+      setDb(loadDb(id))
+    },
 
     addMember: (m) =>
       setDb((d) => ({ ...d, members: [...d.members, { ...m, id: uid() }] })),
@@ -1007,11 +1033,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     deleteLoan: (id) =>
       setDb((d) => ({ ...d, loans: d.loans.filter((l) => l.id !== id) })),
 
-    updateGeneralSettings: (patch) =>
+    updateGeneralSettings: (patch) => {
+      // keep the account registry name in sync with the group name
+      if (patch.orgName && accountId) renameAccount(accountId, patch.orgName)
       setDb((d) => ({
         ...d,
         settings: { ...d.settings, general: { ...d.settings.general, ...patch } },
-      })),
+      }))
+    },
 
     updateMicroSettings: (patch) =>
       setDb((d) => ({
@@ -1509,10 +1538,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })
     },
 
-    resetAll: () => setDb(freshDb()),
+    // a new group starts with a clean database; the admin and group identity are stored
+    setupGroup: (admin, general) => {
+      const id = newAccountId()
+      registerAccount({ id, name: general.orgName, createdAt: todayISO() })
+      setAccountId(id)
+      setDb({
+        ...freshDb(),
+        settings: {
+          general: { ...DEFAULT_GENERAL_SETTINGS, ...general },
+          microfinance: DEFAULT_MICRO_SETTINGS,
+        },
+        admin,
+      })
+      return id
+    },
+
+    resetAll: () =>
+      // keep the admin account and group identity so nobody is locked out
+      setDb((d) => ({
+        ...freshDb(),
+        settings: { general: d.settings.general, microfinance: DEFAULT_MICRO_SETTINGS },
+        admin: d.admin,
+      })),
 
     refresh: () => {
-      setDb(loadDb())
+      setDb(loadDb(accountId))
       runEngines()
     },
 
@@ -1530,7 +1581,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return false
       }
     },
-  }), [db])
+  }), [db, accountId])
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
 }

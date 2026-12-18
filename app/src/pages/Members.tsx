@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Pencil, Plus, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
+import { findPhone } from '@/lib/accounts'
 import { useAuth, isElevated, ROLE_LABELS, sha256 } from '@/lib/auth'
 import { fmtDate, todayISO } from '@/lib/format'
 import type { Member, MemberRole } from '@/types'
@@ -57,7 +58,7 @@ const emptyForm: MemberForm = {
 }
 
 export default function Members() {
-  const { db, addMember, updateMember, deleteMember } = useStore()
+  const { db, accountId, addMember, updateMember, deleteMember } = useStore()
   const { role: authRole } = useAuth()
   const full = isElevated(authRole)
   const [open, setOpen] = useState(false)
@@ -77,11 +78,23 @@ export default function Members() {
     setOpen(true)
   }
 
-  const phoneTaken = (phone: string, excludeId?: string) => {
+  const phoneTaken = (phone: string, excludeId?: string): string | null => {
     const digits = (p: string) => p.replace(/\s+/g, '')
-    return db.members.some(
-      (m) => m.id !== excludeId && m.phone.trim() !== '' && digits(m.phone) === digits(phone),
-    )
+    // within this account: the admin phone and other members
+    if (db.admin && digits(db.admin.phone) === digits(phone)) {
+      return 'This phone number belongs to the admin account'
+    }
+    if (
+      db.members.some(
+        (m) => m.id !== excludeId && m.phone.trim() !== '' && digits(m.phone) === digits(phone),
+      )
+    ) {
+      return 'Another member already uses this phone number'
+    }
+    // across all other group accounts on this device
+    const hit = findPhone(phone, { excludeAccountId: accountId, excludeMemberId: excludeId })
+    if (hit) return `This phone number is already used in the account "${hit.accountName}"`
+    return null
   }
 
   const submit = async (e: React.FormEvent) => {
@@ -94,8 +107,9 @@ export default function Members() {
       toast.error('Phone number is required — it is used to log in')
       return
     }
-    if (phoneTaken(form.phone, editing?.id)) {
-      toast.error('Another member already uses this phone number')
+    const phoneError = phoneTaken(form.phone, editing?.id)
+    if (phoneError) {
+      toast.error(phoneError)
       return
     }
     if (!editing && !form.password) {
@@ -247,7 +261,7 @@ export default function Members() {
                 autoFocus
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="m-phone">Phone (used to log in) *</Label>
                 <Input
@@ -266,7 +280,7 @@ export default function Members() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>Status (permissions) *</Label>
                 <Select
