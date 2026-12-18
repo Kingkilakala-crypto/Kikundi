@@ -1,0 +1,250 @@
+import { useRef, useState } from 'react'
+import { DatabaseBackup, Download, Save, Trash2, Upload } from 'lucide-react'
+import { toast } from 'sonner'
+import { useStore } from '@/lib/store'
+import { todayISO } from '@/lib/format'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { ConfirmDialog, PageHeader } from '@/components/common'
+
+export default function GeneralSettings() {
+  const { db, updateGeneralSettings, importDb, resetAll } = useStore()
+  const g = db.settings.general
+
+  // ---- Kikundi profile (local state, committed on Save) ----
+  const [form, setForm] = useState({ ...g })
+  const [dirty, setDirty] = useState(false)
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setForm((f) => ({ ...f, [key]: e.target.value }))
+    setDirty(true)
+  }
+
+  const save = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!form.orgName.trim()) return toast.error('Organisation name is required')
+    updateGeneralSettings({
+      ...form,
+      orgName: form.orgName.trim(),
+      phone: form.phone.trim(),
+      email: form.email.trim(),
+      address: form.address.trim(),
+      regNumber: form.regNumber.trim(),
+      tin: form.tin.trim(),
+      chairperson: form.chairperson.trim(),
+    })
+    setDirty(false)
+    toast.success('Kikundi settings saved')
+  }
+
+  // ---- Backup ----
+  const downloadBackup = () => {
+    const payload = {
+      app: 'kikundi-microfinance',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data: db,
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `kikundi-backup-${todayISO()}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.success('Backup downloaded — store this file somewhere safe')
+  }
+
+  // ---- Restore ----
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [restoreConfirm, setRestoreConfirm] = useState<string | null>(null) // file text waiting for confirm
+
+  const pickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => setRestoreConfirm(String(reader.result))
+    reader.onerror = () => toast.error('Could not read the file')
+    reader.readAsText(file)
+  }
+
+  const doRestore = () => {
+    if (!restoreConfirm) return
+    try {
+      const ok = importDb(JSON.parse(restoreConfirm))
+      if (ok) toast.success('Backup restored — all data was replaced with the backup')
+      else toast.error('This file is not a valid Kikundi backup')
+    } catch {
+      toast.error('This file is not a valid Kikundi backup')
+    }
+    setRestoreConfirm(null)
+  }
+
+  // ---- Delete all data ----
+  const [deleteConfirm, setDeleteConfirm] = useState(false)
+
+  return (
+    <div>
+      <PageHeader
+        title="General Settings"
+        description="Kikundi profile, data backup, restore and danger zone."
+      />
+
+      {/* Kikundi settings */}
+      <Card className="mb-6 max-w-3xl">
+        <CardHeader>
+          <CardTitle className="text-base">Kikundi Settings</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={save} className="space-y-5">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="gs-name">Kikundi / organisation name *</Label>
+                <Input id="gs-name" value={form.orgName} onChange={set('orgName')} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="gs-chair">Chairperson</Label>
+                <Input
+                  id="gs-chair"
+                  value={form.chairperson}
+                  onChange={set('chairperson')}
+                  placeholder="e.g. Amina Juma"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="gs-phone">Phone</Label>
+                <Input id="gs-phone" value={form.phone} onChange={set('phone')} placeholder="+255 …" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="gs-email">Email</Label>
+                <Input id="gs-email" type="email" value={form.email} onChange={set('email')} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="gs-address">Address</Label>
+                <Input
+                  id="gs-address"
+                  value={form.address}
+                  onChange={set('address')}
+                  placeholder="P.O. Box, street, city"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="gs-founded">Date founded</Label>
+                <Input id="gs-founded" type="date" value={form.foundedAt} onChange={set('foundedAt')} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="gs-reg">Registration number</Label>
+                <Input
+                  id="gs-reg"
+                  value={form.regNumber}
+                  onChange={set('regNumber')}
+                  placeholder="e.g. SACCOS reg. no."
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="gs-tin">TIN (tax identification number)</Label>
+                <Input id="gs-tin" value={form.tin} onChange={set('tin')} placeholder="e.g. 123-456-789" />
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <Button type="submit" disabled={!dirty}>
+                <Save className="size-4" /> Save settings
+              </Button>
+              {dirty && <span className="text-sm text-amber-600">Unsaved changes</span>}
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Data & backup */}
+      <Card className="mb-6 max-w-3xl">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <DatabaseBackup className="size-4" /> Data &amp; Backup
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+            <div>
+              <p className="text-sm font-semibold">Save data as backup</p>
+              <p className="text-sm text-muted-foreground">
+                Download all records (members, loans, shares, accounts, journal, settings) as a
+                backup file you can keep in external storage.
+              </p>
+            </div>
+            <Button variant="outline" onClick={downloadBackup}>
+              <Download className="size-4" /> Download backup (.json)
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+            <div>
+              <p className="text-sm font-semibold">Restore from backup</p>
+              <p className="text-sm text-muted-foreground">
+                Choose a Kikundi backup file (.json) to put the saved data back. This replaces all
+                current records.
+              </p>
+            </div>
+            <Button variant="outline" onClick={() => fileRef.current?.click()}>
+              <Upload className="size-4" /> Choose backup file…
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={pickFile}
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Danger zone */}
+      <Card className="max-w-3xl border-destructive/40">
+        <CardHeader>
+          <CardTitle className="text-base text-destructive">Danger Zone</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold">Delete all data</p>
+              <p className="text-sm text-muted-foreground">
+                Permanently erase every record in this system — members, loans, shares, accounts,
+                journal entries and settings. Download a backup first if you may need the data
+                again.
+              </p>
+            </div>
+            <Button variant="destructive" onClick={() => setDeleteConfirm(true)}>
+              <Trash2 className="size-4" /> Delete all data…
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Restore confirmation */}
+      <ConfirmDialog
+        open={restoreConfirm !== null}
+        onOpenChange={(o) => !o && setRestoreConfirm(null)}
+        title="Restore this backup?"
+        description="All current records will be replaced by the data in the backup file. This cannot be undone."
+        onConfirm={doRestore}
+        confirmLabel="Restore backup"
+        destructive={false}
+      />
+
+      {/* Delete-all confirmation */}
+      <ConfirmDialog
+        open={deleteConfirm}
+        onOpenChange={setDeleteConfirm}
+        title="Delete ALL data?"
+        description="Every member, loan, share record, account, journal entry and setting will be permanently erased. This cannot be undone. Consider downloading a backup first."
+        onConfirm={() => {
+          resetAll()
+          setDeleteConfirm(false)
+          toast.success('All data has been deleted')
+        }}
+      />
+    </div>
+  )
+}

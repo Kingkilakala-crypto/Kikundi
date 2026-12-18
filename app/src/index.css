@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 45 25% 97%;
+    --foreground: 160 20% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 160 20% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 160 20% 10%;
+    --primary: 158 70% 24%;
+    --primary-foreground: 45 30% 97%;
+    --secondary: 150 15% 93%;
+    --secondary-foreground: 160 25% 15%;
+    --muted: 150 12% 94%;
+    --muted-foreground: 155 8% 42%;
+    --accent: 150 20% 92%;
+    --accent-foreground: 160 30% 16%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 150 12% 88%;
+    --input: 150 12% 84%;
+    --ring: 158 70% 24%;
+    --radius: 0.625rem;
+    --sidebar-background: 162 45% 11%;
+    --sidebar-foreground: 140 15% 90%;
+    --sidebar-primary: 152 60% 45%;
+    --sidebar-primary-foreground: 160 40% 8%;
+    --sidebar-accent: 160 35% 18%;
+    --sidebar-accent-foreground: 140 25% 95%;
+    --sidebar-border: 160 30% 20%;
+    --sidebar-ring: 152 60% 45%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  }
+  .nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Larger, easier-to-use entry boxes on data-entry forms */
+.form-lg [data-slot='input'],
+.form-lg [data-slot='select-trigger'] {
+  min-height: 3rem;
+  height: 3rem;
+  font-size: 1rem;
+  padding-inline: 0.875rem;
+}
+.form-lg [data-slot='select-trigger'] svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.form-lg label {
+  font-size: 0.9375rem;
+}
+
+/* Print: hide app chrome, show only the main content */
+@media print {
+  aside,
+  nav,
+  header .print\:hidden,
+  .print\:hidden {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  body {
+    background: white;
+  }
+}

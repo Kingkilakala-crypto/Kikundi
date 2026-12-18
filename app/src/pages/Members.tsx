@@ -1,0 +1,343 @@
+import { useState } from 'react'
+import { Pencil, Plus, Trash2, Users } from 'lucide-react'
+import { toast } from 'sonner'
+import { useStore } from '@/lib/store'
+import { useAuth, isElevated, ROLE_LABELS, sha256 } from '@/lib/auth'
+import { fmtDate, todayISO } from '@/lib/format'
+import type { Member, MemberRole } from '@/types'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import { Switch } from '@/components/ui/switch'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { ConfirmDialog, EmptyState, PageHeader } from '@/components/common'
+import { ExportMenu } from '@/components/ExportMenu'
+import { dateSlug, downloadCsv, downloadPdf } from '@/lib/exporters'
+
+interface MemberForm {
+  name: string
+  phone: string
+  nationalId: string
+  joinedAt: string
+  active: boolean
+  role: MemberRole
+  password: string // blank while editing = keep the current password
+}
+
+const emptyForm: MemberForm = {
+  name: '',
+  phone: '',
+  nationalId: '',
+  joinedAt: todayISO(),
+  active: true,
+  role: 'member',
+  password: '',
+}
+
+export default function Members() {
+  const { db, addMember, updateMember, deleteMember } = useStore()
+  const { role: authRole } = useAuth()
+  const full = isElevated(authRole)
+  const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState<Member | null>(null)
+  const [form, setForm] = useState<MemberForm>(emptyForm)
+  const [toDelete, setToDelete] = useState<Member | null>(null)
+
+  const openAdd = () => {
+    setEditing(null)
+    setForm(emptyForm)
+    setOpen(true)
+  }
+
+  const openEdit = (m: Member) => {
+    setEditing(m)
+    setForm({ name: m.name, phone: m.phone, nationalId: m.nationalId, joinedAt: m.joinedAt, active: m.active, role: m.role, password: '' })
+    setOpen(true)
+  }
+
+  const phoneTaken = (phone: string, excludeId?: string) => {
+    const digits = (p: string) => p.replace(/\s+/g, '')
+    return db.members.some(
+      (m) => m.id !== excludeId && m.phone.trim() !== '' && digits(m.phone) === digits(phone),
+    )
+  }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!form.name.trim()) {
+      toast.error('Member name is required')
+      return
+    }
+    if (!form.phone.trim()) {
+      toast.error('Phone number is required — it is used to log in')
+      return
+    }
+    if (phoneTaken(form.phone, editing?.id)) {
+      toast.error('Another member already uses this phone number')
+      return
+    }
+    if (!editing && !form.password) {
+      toast.error('Set a login password for this member')
+      return
+    }
+    const payload: Omit<Member, 'id'> = {
+      name: form.name,
+      phone: form.phone,
+      nationalId: form.nationalId,
+      joinedAt: form.joinedAt,
+      active: form.active,
+      role: form.role,
+      ...(form.password ? { password: await sha256(form.password) } : {}),
+    }
+    if (editing) {
+      updateMember(editing.id, payload)
+      toast.success('Member updated')
+    } else {
+      addMember(payload)
+      toast.success('Member added')
+    }
+    setOpen(false)
+  }
+
+  const confirmDelete = () => {
+    if (!toDelete) return
+    const err = deleteMember(toDelete.id)
+    if (err) toast.error(err)
+    else toast.success('Member removed')
+    setToDelete(null)
+  }
+
+  // ---- export ----
+  const exportHead = ['Name', 'Phone', 'National ID', 'Joined', 'Shares', 'Role', 'Status']
+  const exportRows = () =>
+    db.members.map((m) => [
+      m.name, m.phone, m.nationalId, fmtDate(m.joinedAt), sharesOf(m.id), ROLE_LABELS[m.role], m.active ? 'Active' : 'Inactive',
+    ])
+  const exportCsv = () => downloadCsv(`members-${dateSlug()}.csv`, exportHead, exportRows())
+  const exportPdf = () =>
+    downloadPdf(
+      `${db.settings.general.orgName} — Members`,
+      `${db.members.length} members`,
+      `members-${dateSlug()}.pdf`,
+      exportHead,
+      exportRows().map((r) => ({ cells: r })),
+    )
+
+  const sharesOf = (id: string) =>
+    db.shares.filter((t) => t.memberId === id).reduce((s, t) => s + t.shares, 0)
+
+  return (
+    <div>
+      <PageHeader
+        title="Members"
+        description="People who belong to the group and hold shares or loans."
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportMenu onExcel={exportCsv} onPdf={exportPdf} onPrint={() => window.print()} />
+            {full && (
+              <Button onClick={openAdd}>
+                <Plus className="size-4" /> Add member
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      {db.members.length === 0 ? (
+        <EmptyState
+          icon={<Users className="size-6" />}
+          title="No members yet"
+          hint="Add your first member to start recording shares and loans."
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+            <ExportMenu onExcel={exportCsv} onPdf={exportPdf} onPrint={() => window.print()} />
+            {full && (
+              <Button onClick={openAdd}>
+                <Plus className="size-4" /> Add member
+              </Button>
+            )}
+          </div>
+          }
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-xl border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Phone</TableHead>
+                <TableHead className="max-md:hidden">National ID</TableHead>
+                <TableHead className="max-md:hidden">Joined</TableHead>
+                <TableHead className="text-right">Shares</TableHead>
+                <TableHead>Role</TableHead>
+                <TableHead>Status</TableHead>
+                {full && <TableHead className="text-right">Actions</TableHead>}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {db.members.map((m) => (
+                <TableRow key={m.id}>
+                  <TableCell className="font-medium">{m.name}</TableCell>
+                  <TableCell className="nums">{m.phone || '—'}</TableCell>
+                  <TableCell className="nums max-md:hidden">{m.nationalId || '—'}</TableCell>
+                  <TableCell className="max-md:hidden">{fmtDate(m.joinedAt)}</TableCell>
+                  <TableCell className="nums text-right">{sharesOf(m.id)}</TableCell>
+                  <TableCell>
+                    <Badge variant="outline">{ROLE_LABELS[m.role]}</Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={m.active ? 'default' : 'secondary'}>
+                      {m.active ? 'Active' : 'Inactive'}
+                    </Badge>
+                  </TableCell>
+                  {full && (
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" size="icon" onClick={() => openEdit(m)} aria-label={`Edit ${m.name}`}>
+                          <Pencil className="size-4" />
+                        </Button>
+                        <Button variant="ghost" size="icon" onClick={() => setToDelete(m)} aria-label={`Delete ${m.name}`}>
+                          <Trash2 className="size-4 text-destructive" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  )}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editing ? 'Edit member' : 'Add member'}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={submit} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="m-name">Full name *</Label>
+              <Input
+                id="m-name"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="e.g. Amina Juma"
+                autoFocus
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="m-phone">Phone (used to log in) *</Label>
+                <Input
+                  id="m-phone"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  placeholder="+255 ..."
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="m-nid">National ID</Label>
+                <Input
+                  id="m-nid"
+                  value={form.nationalId}
+                  onChange={(e) => setForm({ ...form, nationalId: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Status (permissions) *</Label>
+                <Select
+                  value={form.role}
+                  onValueChange={(v) => setForm({ ...form, role: v as MemberRole })}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="member">Normal member</SelectItem>
+                    <SelectItem value="chairperson">Chairperson</SelectItem>
+                    <SelectItem value="secretary">Secretary</SelectItem>
+                    <SelectItem value="accountant">Accountant</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="m-password">
+                  Login password {editing ? '' : '*'}
+                </Label>
+                <Input
+                  id="m-password"
+                  type="password"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  placeholder={editing ? 'Leave blank to keep current' : 'e.g. member123'}
+                  autoComplete="new-password"
+                />
+              </div>
+            </div>
+            {form.role === 'member' && (
+              <p className="text-xs text-muted-foreground">
+                Normal members can only view. In Receive Payment they may add and edit payments,
+                but those stay pending until an Accountant approves them.
+              </p>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="m-joined">Date joined</Label>
+              <Input
+                id="m-joined"
+                type="date"
+                value={form.joinedAt}
+                onChange={(e) => setForm({ ...form, joinedAt: e.target.value })}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border px-3 py-2.5">
+              <Label htmlFor="m-active" className="cursor-pointer">Active member</Label>
+              <Switch
+                id="m-active"
+                checked={form.active}
+                onCheckedChange={(v) => setForm({ ...form, active: v })}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">{editing ? 'Save changes' : 'Add member'}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={toDelete !== null}
+        onOpenChange={(o) => !o && setToDelete(null)}
+        title={`Remove ${toDelete?.name}?`}
+        description="The member will be removed from the register. This cannot be undone."
+        onConfirm={confirmDelete}
+      />
+    </div>
+  )
+}
