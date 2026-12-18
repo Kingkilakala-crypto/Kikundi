@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Check, Eye, FileText, HandCoins, Hourglass, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
@@ -139,6 +139,17 @@ export default function ReceivePayments() {
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(todayISO())
   const [attachment, setAttachment] = useState<Attachment | null>(null)
+  const ownMember = !full
+    ? db.members.find((m) => m.id === authMemberId)
+    : undefined
+
+  useEffect(() => {
+    if (!full && authMemberId && memberId !== authMemberId) {
+      setMemberId(authMemberId)
+      setLoanId('')
+      setObligationId('')
+    }
+  }, [full, authMemberId, memberId])
 
   const memberName = (id: string) => db.members.find((m) => m.id === id)?.name ?? 'Unknown'
   const accountName = (id: string) => db.accounts.find((a) => a.id === id)?.name ?? 'Unknown'
@@ -255,7 +266,7 @@ export default function ReceivePayments() {
   const resetForm = () => {
     setEditingKey(null)
     setEditingPending(null)
-    setMemberId('')
+    setMemberId(full ? '' : (authMemberId ?? ''))
     setPayType('loan')
     setLoanId('')
     setObligationId('')
@@ -340,6 +351,10 @@ export default function ReceivePayments() {
 
   /** Prefill the form from a pending payment so the member can correct it. */
   const openEditPending = (p: PendingPayment) => {
+    if (!full && p.createdBy !== authMemberId) {
+      toast.error('You can only edit payments for your own account')
+      return
+    }
     setEditingKey(null)
     setEditingPending(p)
     setMemberId(p.memberId)
@@ -364,6 +379,9 @@ export default function ReceivePayments() {
     e.preventDefault()
     const a = Number(amount)
     if (!memberId) return toast.error('Choose a member')
+    if (!full && memberId !== authMemberId) {
+      return toast.error('Normal members can only make payments for their own account')
+    }
     if (!Number.isFinite(a) || a <= 0) return toast.error('Amount must be positive')
     if (!date) return toast.error('Choose a date')
     if (payType === 'loan' && !loanId) return toast.error('Choose a loan')
@@ -654,6 +672,7 @@ export default function ReceivePayments() {
               <Label>Member *</Label>
               <Select
                 value={memberId}
+                disabled={!full}
                 onValueChange={(v) => {
                   setMemberId(v)
                   setLoanId('')
@@ -661,16 +680,17 @@ export default function ReceivePayments() {
                 }}
               >
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Choose a member" />
+                  <SelectValue placeholder={full ? 'Choose a member' : ownMember?.name ?? 'Your member account'} />
                 </SelectTrigger>
                 <SelectContent>
-                  {db.members
-                    .filter((m) => m.active)
-                    .map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        {m.name}
-                      </SelectItem>
-                    ))}
+                  {(full
+                    ? db.members.filter((m) => m.active)
+                    : db.members.filter((m) => m.id === authMemberId)
+                  ).map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
