@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Pencil, Plus, Trash2, Users } from 'lucide-react'
+import { Eye, Pencil, Plus, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
 import { findPhone } from '@/lib/accounts'
@@ -66,6 +66,7 @@ export default function Members() {
   const [editing, setEditing] = useState<Member | null>(null)
   const [form, setForm] = useState<MemberForm>(emptyForm)
   const [toDelete, setToDelete] = useState<Member | null>(null)
+  const [viewing, setViewing] = useState<Member | null>(null)
 
   const openAdd = () => {
     setEditing(null)
@@ -235,7 +236,7 @@ export default function Members() {
                 <TableHead className="text-right">Shares</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>Status</TableHead>
-                {full && <TableHead className="text-right">Actions</TableHead>}
+                <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -254,18 +255,23 @@ export default function Members() {
                       {m.active ? 'Active' : 'Inactive'}
                     </Badge>
                   </TableCell>
-                  {full && (
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(m)} aria-label={`Edit ${m.name}`}>
-                          <Pencil className="size-4" />
-                        </Button>
-                        <Button variant="ghost" size="icon" onClick={() => setToDelete(m)} aria-label={`Delete ${m.name}`}>
-                          <Trash2 className="size-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  )}
+                  <TableCell className="text-right">
+                    <div className="flex justify-end gap-1">
+                      <Button variant="ghost" size="sm" onClick={() => setViewing(m)}>
+                        <Eye className="size-4" /> View
+                      </Button>
+                      {full && (
+                        <>
+                          <Button variant="ghost" size="sm" onClick={() => openEdit(m)}>
+                            <Pencil className="size-4" /> Edit
+                          </Button>
+                          <Button variant="ghost" size="icon" onClick={() => setToDelete(m)} aria-label={`Delete ${m.name}`}>
+                            <Trash2 className="size-4 text-destructive" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -370,6 +376,58 @@ export default function Members() {
               <Button type="submit">{editing ? 'Save changes' : 'Add member'}</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={viewing !== null} onOpenChange={(isOpen) => !isOpen && setViewing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{viewing?.name ?? 'Member details'}</DialogTitle>
+          </DialogHeader>
+          {viewing && (
+            <div className="grid grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-muted-foreground">Phone</p>
+                <p className="font-medium">{viewing.phone || '—'}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">National ID</p>
+                <p className="font-medium">{viewing.nationalId || '—'}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Date joined</p>
+                <p className="font-medium">{fmtDate(viewing.joinedAt)}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Shares</p>
+                <p className="font-medium">{sharesOf(viewing.id)}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Role</p>
+                <p className="font-medium">{ROLE_LABELS[viewing.role]}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Status</p>
+                <p className="font-medium">{viewing.active ? 'Active' : 'Inactive'}</p>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            {full && viewing && (
+              <Button
+                type="button"
+                onClick={() => {
+                  openEdit(viewing)
+                  setViewing(null)
+                }}
+              >
+                <Pencil className="size-4" /> Edit member
+              </Button>
+            )}
+            <Button type="button" variant="outline" onClick={() => setViewing(null)}>
+              Close
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

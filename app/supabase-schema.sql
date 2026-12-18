@@ -39,10 +39,12 @@ create table if not exists public.kikundi_sessions (
   created_at timestamptz not null default now()
 );
 
--- Keep only the newest existing session before enforcing one active device per account.
+-- Replace the previous account-wide restriction with one session per login identity.
+drop index if exists public.kikundi_sessions_one_per_account;
+
 with ranked_sessions as (
   select token, row_number() over (
-    partition by account_id
+    partition by account_id, member_id
     order by created_at desc, token desc
   ) as session_rank
   from public.kikundi_sessions
@@ -51,8 +53,13 @@ delete from public.kikundi_sessions s
 using ranked_sessions r
 where s.token = r.token and r.session_rank > 1;
 
-create unique index if not exists kikundi_sessions_one_per_account
-  on public.kikundi_sessions (account_id);
+create unique index if not exists kikundi_sessions_one_admin_per_account
+  on public.kikundi_sessions (account_id)
+  where member_id is null;
+
+create unique index if not exists kikundi_sessions_one_per_member
+  on public.kikundi_sessions (account_id, member_id)
+  where member_id is not null;
 
 alter table public.kikundi_accounts enable row level security;
 alter table public.kikundi_logins enable row level security;
@@ -116,7 +123,13 @@ begin
     return json_build_object('error', 'inactive');
   end if;
   perform 1 from public.kikundi_accounts where id = l.account_id for update;
-  delete from public.kikundi_sessions where account_id = l.account_id;
+  if l.kind = 'admin' then
+    delete from public.kikundi_sessions
+     where account_id = l.account_id and member_id is null;
+  else
+    delete from public.kikundi_sessions
+     where account_id = l.account_id and member_id = l.member_id;
+  end if;
   select * into a from public.kikundi_accounts where id = l.account_id;
   insert into public.kikundi_sessions (account_id, role, member_id)
   values (l.account_id, case when l.kind = 'admin' then 'master' else l.role end, l.member_id)
