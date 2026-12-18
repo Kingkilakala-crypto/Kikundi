@@ -3,7 +3,8 @@ import { Pencil, Plus, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
 import { findPhone } from '@/lib/accounts'
-import { useAuth, isElevated, ROLE_LABELS, sha256 } from '@/lib/auth'
+import { useAuth, isElevated, ROLE_LABELS, sha256, loadSession } from '@/lib/auth'
+import { cloudHash, cloudMemberDelete, cloudMemberUpsert, isCloudOn, newSalt } from '@/lib/cloud'
 import { fmtDate, todayISO } from '@/lib/format'
 import type { Member, MemberRole } from '@/types'
 import { Button } from '@/components/ui/button'
@@ -125,21 +126,48 @@ export default function Members() {
       role: form.role,
       ...(form.password ? { password: await sha256(form.password) } : {}),
     }
+    let memberId: string
     if (editing) {
       updateMember(editing.id, payload)
+      memberId = editing.id
       toast.success('Member updated')
     } else {
-      addMember(payload)
+      memberId = addMember(payload)
       toast.success('Member added')
     }
     setOpen(false)
+    // multi-device: keep the member's cloud login in sync (new password only when set)
+    const s = loadSession()
+    if (s?.cloudToken && isCloudOn()) {
+      const salt = form.password ? newSalt() : ''
+      const hash = form.password ? await cloudHash(salt, form.password) : ''
+      cloudMemberUpsert(s.cloudToken, {
+        memberId,
+        phone: form.phone.replace(/\s+/g, ''),
+        salt,
+        hash,
+        role: form.role,
+        active: form.active,
+        name: form.name.trim(),
+      })
+        .then((r) => {
+          if (r.error) toast.error('Cloud: could not sync this member login')
+        })
+        .catch(() => toast.error('Cloud: could not sync this member login'))
+    }
   }
 
   const confirmDelete = () => {
     if (!toDelete) return
     const err = deleteMember(toDelete.id)
     if (err) toast.error(err)
-    else toast.success('Member removed')
+    else {
+      toast.success('Member removed')
+      const s = loadSession()
+      if (s?.cloudToken && isCloudOn()) {
+        cloudMemberDelete(s.cloudToken, toDelete.id).catch(() => {})
+      }
+    }
     setToDelete(null)
   }
 

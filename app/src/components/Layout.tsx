@@ -30,6 +30,7 @@ import {
 import { cn } from '@/lib/utils'
 import { useAuth, ROLE_LABELS } from '@/lib/auth'
 import { useStore } from '@/lib/store'
+import { isCloudOn } from '@/lib/cloud'
 import {
   Sheet,
   SheetContent,
@@ -307,7 +308,9 @@ export default function Layout() {
             </button>
           </div>
           <p className="text-[11px] leading-relaxed text-sidebar-foreground/50">
-            Data is stored on this computer (browser local storage).
+            {isCloudOn()
+              ? 'Cloud sync is on — data is shared with all your devices.'
+              : 'Data is stored on this computer (browser local storage).'}
           </p>
         </div>
       </aside>

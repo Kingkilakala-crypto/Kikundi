@@ -1,13 +1,22 @@
 import { useState, type ReactNode } from 'react'
 import { Lock, MailCheck, Sprout, UserRoundCog } from 'lucide-react'
-import { useStore } from '@/lib/store'
-import { findLoginTarget, findPhone } from '@/lib/accounts'
+import { useStore, freshDb, DEFAULT_GENERAL_SETTINGS, DEFAULT_MICRO_SETTINGS } from '@/lib/store'
+import { findLoginTarget, findPhone, dbKey, loadRegistry, newAccountId, registerAccount } from '@/lib/accounts'
+import {
+  cloudHash,
+  cloudLogin,
+  cloudLookup,
+  cloudRegister,
+  isCloudOn,
+  newSalt,
+} from '@/lib/cloud'
 import {
   AuthProvider,
   clearSession,
   loadSession,
   saveSession,
   sha256,
+  type Role,
   type StoredSession,
 } from '@/lib/auth'
 import { todayISO } from '@/lib/format'
@@ -77,6 +86,10 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
     e.preventDefault()
     setChecking(true)
     setError('')
+    if (isCloudOn()) {
+      await submitCloud()
+      return
+    }
     // the phone number decides which group account to enter
     const target = findLoginTarget(phone)
     if (!target) {
@@ -116,6 +129,53 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
       enter({ role: member.role, memberId: member.id, accountId: target.accountId })
     } else {
       setError('Wrong password, try again.')
+    }
+    setChecking(false)
+  }
+
+  /** Multi-device login: the cloud decides which account this phone belongs to. */
+  const submitCloud = async () => {
+    const phoneNorm = phone.replace(/\s+/g, '')
+    try {
+      const hit = await cloudLookup(phoneNorm)
+      if (!hit) {
+        setError('No account found with this phone number.')
+        setChecking(false)
+        return
+      }
+      if (hit.kind === 'member' && !hit.active) {
+        setError('This member account is inactive — ask the admin to activate it.')
+        setChecking(false)
+        return
+      }
+      const hash = await cloudHash(hit.salt, password)
+      const res = await cloudLogin(phoneNorm, hash)
+      if (!res) {
+        setError('Wrong password, try again.')
+        setChecking(false)
+        return
+      }
+      if (res.error === 'inactive') {
+        setError('This member account is inactive — ask the admin to activate it.')
+        setChecking(false)
+        return
+      }
+      // cache the shared data on this device, then enter the account
+      if (!loadRegistry().some((a) => a.id === res.account_id)) {
+        registerAccount({ id: res.account_id, name: res.account_name, createdAt: todayISO() })
+      }
+      localStorage.setItem(dbKey(res.account_id), JSON.stringify(res.data))
+      const s: StoredSession = {
+        role: res.role as Role,
+        memberId: res.member_id ?? undefined,
+        accountId: res.account_id,
+        cloudToken: res.token,
+      }
+      saveSession(s)
+      switchAccount(res.account_id) // reloads from the cache written above
+      setSession(s)
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Cannot reach the cloud server.')
     }
     setChecking(false)
   }
@@ -163,6 +223,10 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
       return
     }
     setChecking(true)
+    if (isCloudOn()) {
+      await createCloudAccount()
+      return
+    }
     // one phone number can belong to only one group account on this device
     const taken = findPhone(setup.phone)
     if (taken) {
@@ -190,6 +254,79 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
     const s: StoredSession = { role: 'master', accountId: id }
     saveSession(s)
     setSession(s)
+    setChecking(false)
+  }
+
+  /** Create the group account in the cloud so it works on every device. */
+  const createCloudAccount = async () => {
+    const phoneNorm = setup.phone.replace(/\s+/g, '')
+    try {
+      const localHash = await sha256(setup.password) // used if cloud is ever disconnected
+      const data = {
+        ...freshDb(),
+        settings: {
+          general: {
+            ...DEFAULT_GENERAL_SETTINGS,
+            orgName: setup.groupName.trim(),
+            phone: setup.phone.trim(),
+            email: setup.email.trim(),
+            foundedAt: setup.startDate,
+            logo: setup.logo || undefined,
+          },
+          microfinance: DEFAULT_MICRO_SETTINGS,
+        },
+        admin: {
+          fullName: setup.fullName.trim(),
+          phone: setup.phone.trim(),
+          email: setup.email.trim(),
+          password: localHash,
+          createdAt: todayISO(),
+        },
+      }
+      const salt = newSalt()
+      const hash = await cloudHash(salt, setup.password)
+      let id = newAccountId()
+      let res = await cloudRegister({
+        accountId: id,
+        name: setup.groupName.trim(),
+        email: setup.email.trim(),
+        phone: phoneNorm,
+        salt,
+        hash,
+        data,
+      })
+      if (res.error === 'id-taken') {
+        id = newAccountId()
+        res = await cloudRegister({
+          accountId: id,
+          name: setup.groupName.trim(),
+          email: setup.email.trim(),
+          phone: phoneNorm,
+          salt,
+          hash,
+          data,
+        })
+      }
+      if (res.error === 'phone-taken') {
+        setError('This phone number is already used by another account.')
+        setChecking(false)
+        return
+      }
+      if (!res.token || !res.account_id) {
+        setError('Could not create the account in the cloud — try again.')
+        setChecking(false)
+        return
+      }
+      // cache on this device too, then enter
+      registerAccount({ id: res.account_id, name: setup.groupName.trim(), createdAt: todayISO() })
+      localStorage.setItem(dbKey(res.account_id), JSON.stringify(data))
+      const s: StoredSession = { role: 'master', accountId: res.account_id, cloudToken: res.token }
+      saveSession(s)
+      switchAccount(res.account_id)
+      setSession(s)
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Cannot reach the cloud server.')
+    }
     setChecking(false)
   }
 

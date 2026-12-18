@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
-import { DatabaseBackup, Download, Save, Trash2, Upload } from 'lucide-react'
+import { Cloud, CloudOff, DatabaseBackup, Download, Save, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
+import { cloudTest, getCloudConfig, isCloudOn, setCloudConfig } from '@/lib/cloud'
 import { todayISO } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -36,6 +37,38 @@ export default function GeneralSettings() {
     })
     setDirty(false)
     toast.success('Kikundi settings saved')
+  }
+
+  // ---- Cloud sync (multi-device) ----
+  const cfg = getCloudConfig()
+  const [cloudForm, setCloudForm] = useState({ url: cfg?.url ?? '', anonKey: cfg?.anonKey ?? '' })
+  const [cloudOn, setCloudOn] = useState(isCloudOn())
+  const [testing, setTesting] = useState(false)
+
+  const saveCloud = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!cloudForm.url.trim() || !cloudForm.anonKey.trim()) {
+      return toast.error('Enter the Supabase URL and anon key')
+    }
+    setTesting(true)
+    setCloudConfig({ url: cloudForm.url.trim(), anonKey: cloudForm.anonKey.trim() })
+    try {
+      await cloudTest()
+      setCloudOn(true)
+      toast.success('Cloud connected — log out and log in again so every device syncs')
+    } catch (err) {
+      setCloudConfig(null)
+      setCloudOn(false)
+      toast.error(err instanceof Error ? err.message : 'Could not connect to the cloud')
+    }
+    setTesting(false)
+  }
+
+  const disconnectCloud = () => {
+    setCloudConfig(null)
+    setCloudOn(false)
+    setCloudForm({ url: '', anonKey: '' })
+    toast.success('Cloud disconnected — data stays on this device only')
   }
 
   // ---- Backup ----
@@ -162,6 +195,61 @@ export default function GeneralSettings() {
               {dirty && <span className="text-sm text-amber-600">Unsaved changes</span>}
             </div>
           </form>
+        </CardContent>
+      </Card>
+
+      {/* Cloud sync (multi-device) */}
+      <Card className="mb-6 max-w-3xl">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Cloud className="size-4" /> Cloud Sync — use the system on many devices
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {cloudOn ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 p-4">
+              <div>
+                <p className="text-sm font-semibold text-primary">Cloud sync is ON</p>
+                <p className="text-sm text-muted-foreground">
+                  Connected to {getCloudConfig()?.url}. All devices that log in share the same data.
+                </p>
+              </div>
+              <Button variant="outline" onClick={disconnectCloud}>
+                <CloudOff className="size-4" /> Disconnect
+              </Button>
+            </div>
+          ) : (
+            <form onSubmit={saveCloud} className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Connect your Supabase project so accounts, members and all records are shared
+                between every phone and computer. Paste the two values from your Supabase project
+                settings (Project URL and anon public key).
+              </p>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="cloud-url">Supabase Project URL</Label>
+                  <Input
+                    id="cloud-url"
+                    value={cloudForm.url}
+                    onChange={(e) => setCloudForm((f) => ({ ...f, url: e.target.value }))}
+                    placeholder="https://abcdefgh.supabase.co"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="cloud-key">Anon (public) key</Label>
+                  <Input
+                    id="cloud-key"
+                    value={cloudForm.anonKey}
+                    onChange={(e) => setCloudForm((f) => ({ ...f, anonKey: e.target.value }))}
+                    placeholder="eyJhbGciOi…"
+                  />
+                </div>
+              </div>
+              <Button type="submit" disabled={testing}>
+                <Cloud className="size-4" /> {testing ? 'Testing connection…' : 'Connect cloud'}
+              </Button>
+            </form>
+          )}
         </CardContent>
       </Card>
 

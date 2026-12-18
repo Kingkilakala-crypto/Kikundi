@@ -48,6 +48,7 @@ export interface StoredSession {
   role: Role
   memberId?: string
   accountId?: string // which group account this session belongs to
+  cloudToken?: string // cloud sync session token (multi-device mode)
 }
 
 export function loadSession(): StoredSession | null {

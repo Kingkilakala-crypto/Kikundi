@@ -24,6 +24,7 @@ import { todayISO, uid } from '@/lib/format'
 import { DEFAULT_ACCOUNTS, LEGACY_TYPE_MAP } from '@/lib/accounting'
 import { loanInterestDue, loanLatePenalty, loanOutstanding } from '@/lib/loan'
 import { loadSession } from '@/lib/auth'
+import { cloudLoad, cloudSaveDebounced, isCloudOn } from '@/lib/cloud'
 import {
   dbKey,
   loadRegistry,
@@ -112,7 +113,7 @@ function defaultAccounts(): Account[] {
 }
 
 /** A clean database — the default chart of accounts is always present. */
-function freshDb(): Database {
+export function freshDb(): Database {
   return { ...emptyDb, accounts: defaultAccounts() }
 }
 
@@ -491,7 +492,7 @@ export interface Store {
   db: Database
   accountId: string // the group account currently loaded
   switchAccount: (accountId: string) => void // load another registered group's data
-  addMember: (m: Omit<Member, 'id'>) => void
+  addMember: (m: Omit<Member, 'id'>) => string // returns the new member id
   updateMember: (id: string, patch: Partial<Member>) => void
   deleteMember: (id: string) => string | null // returns error message or null
   addShares: (tx: Omit<ShareTransaction, 'id'>) => void
@@ -588,7 +589,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!accountId) return
     localStorage.setItem(dbKey(accountId), JSON.stringify(db))
+    // multi-device mode: every change also goes to the cloud (debounced)
+    const session = loadSession()
+    if (session?.cloudToken && session.accountId === accountId && isCloudOn()) {
+      cloudSaveDebounced(session.cloudToken, db)
+    }
   }, [db, accountId])
+
+  // multi-device mode: pull the latest shared data when the app starts
+  useEffect(() => {
+    const session = loadSession()
+    if (!session?.cloudToken || !isCloudOn()) return
+    cloudLoad(session.cloudToken)
+      .then((r) => {
+        if (r) setDb(normalizeDb(r.data))
+      })
+      .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Post due recurring journal entries + generate mandatory monthly obligations.
   // Runs once per app start and again on every manual data refresh.
@@ -716,8 +734,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setDb(loadDb(id))
     },
 
-    addMember: (m) =>
-      setDb((d) => ({ ...d, members: [...d.members, { ...m, id: uid() }] })),
+    addMember: (m) => {
+      const id = uid()
+      setDb((d) => ({ ...d, members: [...d.members, { ...m, id }] }))
+      return id
+    },
 
     updateMember: (id, patch) =>
       setDb((d) => ({
@@ -1563,7 +1584,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })),
 
     refresh: () => {
-      setDb(loadDb(accountId))
+      // multi-device mode: pull the latest shared data instead of the local copy
+      const session = loadSession()
+      if (session?.cloudToken && isCloudOn()) {
+        cloudLoad(session.cloudToken)
+          .then((r) => {
+            if (r) setDb(normalizeDb(r.data))
+          })
+          .catch(() => {})
+      } else {
+        setDb(loadDb(accountId))
+      }
       runEngines()
     },
 
