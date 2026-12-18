@@ -238,18 +238,51 @@ language plpgsql security definer set search_path = public as $$
 declare
   s record;
   existing record;
+  effective_salt text;
+  effective_hash text;
+  effective_role text;
+  effective_active boolean;
 begin
   select * into s from public.kikundi_sessions where token = p_token;
-  if not found or s.role = 'member' then
+  if not found then
     return json_build_object('error', 'not-allowed');
+  end if;
+  if s.role = 'member' then
+    if s.member_id is null or s.member_id is distinct from p_member_id then
+      return json_build_object('error', 'not-allowed');
+    end if;
   end if;
   -- the phone must not belong to a different member or account
   select * into existing from public.kikundi_logins where phone = p_phone;
   if found and (existing.account_id <> s.account_id or existing.member_id is distinct from p_member_id) then
     return json_build_object('error', 'phone-taken');
   end if;
+
+  if s.role = 'member' then
+    select * into existing
+    from public.kikundi_logins
+    where account_id = s.account_id and kind = 'member' and member_id = s.member_id;
+    if not found then
+      return json_build_object('error', 'not-allowed');
+    end if;
+    p_role := existing.role;
+    p_active := existing.active;
+  end if;
+
+  select * into existing
+  from public.kikundi_logins
+  where account_id = s.account_id and kind = 'member' and member_id = p_member_id;
+  effective_salt := case when p_hash = '' and found then existing.salt else coalesce(p_salt, '') end;
+  effective_hash := case when p_hash = '' and found then existing.hash else coalesce(p_hash, '') end;
+  effective_role := p_role;
+  effective_active := p_active;
+
+  -- Remove the previous login row when a member changes phone number.
+  delete from public.kikundi_logins
+  where account_id = s.account_id and kind = 'member' and member_id = p_member_id;
+
   insert into public.kikundi_logins (phone, account_id, kind, member_id, role, active, name, salt, hash)
-  values (p_phone, s.account_id, 'member', p_member_id, p_role, p_active, p_name, coalesce(p_salt, ''), coalesce(p_hash, ''))
+  values (p_phone, s.account_id, 'member', p_member_id, effective_role, effective_active, p_name, effective_salt, effective_hash)
   on conflict (phone) do update set
     role = excluded.role,
     active = excluded.active,

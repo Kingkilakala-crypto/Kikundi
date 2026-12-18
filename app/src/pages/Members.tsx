@@ -60,8 +60,9 @@ const emptyForm: MemberForm = {
 
 export default function Members() {
   const { db, accountId, addMember, updateMember, deleteMember } = useStore()
-  const { role: authRole } = useAuth()
+  const { role: authRole, memberId: authMemberId } = useAuth()
   const full = isElevated(authRole)
+  const ownMemberId = authRole === 'member' ? authMemberId : undefined
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Member | null>(null)
   const [form, setForm] = useState<MemberForm>(emptyForm)
@@ -101,6 +102,10 @@ export default function Members() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (editing && !full && editing.id !== ownMemberId) {
+      toast.error('You can only edit your own member profile')
+      return
+    }
     if (!form.name.trim()) {
       toast.error('Member name is required')
       return
@@ -122,9 +127,9 @@ export default function Members() {
       name: form.name,
       phone: form.phone,
       nationalId: form.nationalId,
-      joinedAt: form.joinedAt,
-      active: form.active,
-      role: form.role,
+      joinedAt: full ? form.joinedAt : (editing?.joinedAt ?? form.joinedAt),
+      active: full ? form.active : (editing?.active ?? true),
+      role: full ? form.role : (editing?.role ?? 'member'),
       ...(form.password ? { password: await sha256(form.password) } : {}),
     }
     let memberId: string
@@ -260,6 +265,11 @@ export default function Members() {
                       <Button variant="ghost" size="sm" onClick={() => setViewing(m)}>
                         <Eye className="size-4" /> View
                       </Button>
+                      {ownMemberId === m.id && (
+                        <Button variant="ghost" size="sm" onClick={() => openEdit(m)}>
+                          <Pencil className="size-4" /> Edit
+                        </Button>
+                      )}
                       {full && (
                         <>
                           <Button variant="ghost" size="sm" onClick={() => openEdit(m)}>
@@ -315,23 +325,25 @@ export default function Members() {
               </div>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label>Status (permissions) *</Label>
-                <Select
-                  value={form.role}
-                  onValueChange={(v) => setForm({ ...form, role: v as MemberRole })}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="member">Normal member</SelectItem>
-                    <SelectItem value="chairperson">Chairperson</SelectItem>
-                    <SelectItem value="secretary">Secretary</SelectItem>
-                    <SelectItem value="accountant">Accountant</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              {full && (
+                <div className="space-y-2">
+                  <Label>Status (permissions) *</Label>
+                  <Select
+                    value={form.role}
+                    onValueChange={(v) => setForm({ ...form, role: v as MemberRole })}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="member">Normal member</SelectItem>
+                      <SelectItem value="chairperson">Chairperson</SelectItem>
+                      <SelectItem value="secretary">Secretary</SelectItem>
+                      <SelectItem value="accountant">Accountant</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <div className="space-y-2">
                 <Label htmlFor="m-password">
                   Login password {editing ? '' : '*'}
@@ -346,29 +358,33 @@ export default function Members() {
                 />
               </div>
             </div>
-            {form.role === 'member' && (
+            {full && form.role === 'member' && (
               <p className="text-xs text-muted-foreground">
                 Normal members can only view. In Receive Payment they may add and edit payments,
                 but those stay pending until an Accountant approves them.
               </p>
             )}
-            <div className="space-y-2">
-              <Label htmlFor="m-joined">Date joined</Label>
-              <Input
-                id="m-joined"
-                type="date"
-                value={form.joinedAt}
-                onChange={(e) => setForm({ ...form, joinedAt: e.target.value })}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-lg border px-3 py-2.5">
-              <Label htmlFor="m-active" className="cursor-pointer">Active member</Label>
-              <Switch
-                id="m-active"
-                checked={form.active}
-                onCheckedChange={(v) => setForm({ ...form, active: v })}
-              />
-            </div>
+            {full && (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="m-joined">Date joined</Label>
+                  <Input
+                    id="m-joined"
+                    type="date"
+                    value={form.joinedAt}
+                    onChange={(e) => setForm({ ...form, joinedAt: e.target.value })}
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-lg border px-3 py-2.5">
+                  <Label htmlFor="m-active" className="cursor-pointer">Active member</Label>
+                  <Switch
+                    id="m-active"
+                    checked={form.active}
+                    onCheckedChange={(v) => setForm({ ...form, active: v })}
+                  />
+                </div>
+              </>
+            )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 Cancel
@@ -413,7 +429,7 @@ export default function Members() {
             </div>
           )}
           <DialogFooter>
-            {full && viewing && (
+            {viewing && (full || viewing.id === ownMemberId) && (
               <Button
                 type="button"
                 onClick={() => {
