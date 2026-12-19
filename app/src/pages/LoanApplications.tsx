@@ -97,8 +97,6 @@ export default function LoanApplications() {
   }, [searchParams, full, db.members])
 
   const memberName = (id: string) => db.members.find((m) => m.id === id)?.name ?? 'Unknown'
-  const memberSavings = (id: string) =>
-    db.shares.filter((s) => s.memberId === id).reduce((sum, s) => sum + s.shares * s.pricePerShare, 0)
   const memberLoanExposure = (id: string) =>
     db.loans
       .filter((l) => l.memberId === id && l.id !== editing?.id)
@@ -126,9 +124,7 @@ export default function LoanApplications() {
     setMarkSpecialLoan(l.specialLoan ?? false)
   }
 
-  const maxLoan = micro.maxLoanMultiple > 0 && memberId
-    ? micro.maxLoanMultiple * memberSavings(memberId)
-    : 0
+  const maxLoan = micro.maxLoanAmount > 0 ? micro.maxLoanAmount : 0
   const currentExposure = memberId ? memberLoanExposure(memberId) : 0
   const availableLoan = maxLoan > 0 ? Math.max(0, maxLoan - currentExposure) : 0
   const exceedsLimit = maxLoan > 0 && Number(principal) > 0 && currentExposure + Number(principal) > maxLoan
@@ -540,8 +536,7 @@ export default function LoanApplications() {
               {maxLoan > 0 && (
                 <div className="space-y-1 text-xs text-muted-foreground">
                   <p>
-                    Combined loan limit: <span className="nums font-semibold">{fmtMoney(maxLoan)}</span>{' '}
-                    ({micro.maxLoanMultiple} × savings of {fmtMoney(memberSavings(memberId))})
+                    Combined loan limit: <span className="nums font-semibold">{fmtMoney(maxLoan)}</span>
                   </p>
                   <p>
                     Existing outstanding principal: <span className="nums">{fmtMoney(currentExposure)}</span>

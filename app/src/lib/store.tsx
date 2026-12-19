@@ -79,7 +79,7 @@ export const DEFAULT_MICRO_SETTINGS: MicrofinanceSettings = {
   overdueReminderDays: 5,
   minSavingsAmount: 0,
   amountPerShare: 0,
-  maxLoanMultiple: 0,
+  maxLoanAmount: 0,
   minShareAmount: 0,
   repaymentScheduleEdit: false,
   disburseToCustomerDeposits: false,
@@ -560,11 +560,14 @@ export function normalizeDb(parsed: Partial<Database>): Database {
     settings: {
       general: { ...DEFAULT_GENERAL_SETTINGS, ...parsed.settings?.general },
       microfinance: (() => {
-        // drop the retired maxGuarantors key from older saves
+        // Drop retired settings keys from older saves.
         const legacy = { ...parsed.settings?.microfinance } as Partial<MicrofinanceSettings> & {
           maxGuarantors?: number
+          maxLoanMultiple?: number
         }
         delete legacy.maxGuarantors
+        // A savings multiplier cannot be safely converted to a fixed currency cap.
+        delete legacy.maxLoanMultiple
         return { ...DEFAULT_MICRO_SETTINGS, ...legacy }
       })(),
     },

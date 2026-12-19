@@ -182,7 +182,7 @@ export interface MicrofinanceSettings {
   overdueReminderDays: number // days before overdue to remind
   minSavingsAmount: number
   amountPerShare: number
-  maxLoanMultiple: number // max loan = N × member savings (0 = no limit)
+  maxLoanAmount: number // maximum combined loan amount in TZS (0 = no limit)
   minShareAmount: number
   repaymentScheduleEdit: boolean
   disburseToCustomerDeposits: boolean

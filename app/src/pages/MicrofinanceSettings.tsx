@@ -320,16 +320,14 @@ export default function MicrofinanceSettings() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="ms-maxloan">Maximum Loan Amount</Label>
-            <div className="flex items-center gap-2">
-              <NumInput
-                id="ms-maxloan"
-                  min="0"
-                value={s.maxLoanMultiple}
-                onValue={(n) => patch({ maxLoanMultiple: n })}
-              />
-              <span className="shrink-0 text-sm text-muted-foreground">x (Savings Amount)</span>
-            </div>
+            <Label htmlFor="ms-maxloan">Maximum Loan Amount (TZS)</Label>
+            <NumInput
+              id="ms-maxloan"
+              min="0"
+              step="0.01"
+              value={s.maxLoanAmount}
+              onValue={(n) => patch({ maxLoanAmount: n })}
+            />
           </div>
 
           <div className="space-y-2">
