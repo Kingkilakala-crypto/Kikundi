@@ -41,6 +41,7 @@ import {
   loanLatePenalty,
   loanOutstanding,
   specialLoanMembersAccepted,
+  specialLoanMembersRejected,
 } from '@/lib/loan'
 import { obligationPenalty } from '@/lib/obligations'
 import { CLOUD_SESSION_REPLACED_EVENT, loadSession, ROLE_LABELS, type StoredSession } from '@/lib/auth'
@@ -1308,6 +1309,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (
             l.id !== loanId ||
             !l.specialLoan ||
+            l.approval !== 'pending' ||
+            specialLoanMembersAccepted(l) ||
+            specialLoanMembersRejected(l) ||
             !l.memberConsent ||
             l.memberConsent[memberId] !== 'pending'
           ) {
@@ -1320,7 +1324,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               [memberId]: accept ? ('accepted' as const) : ('rejected' as const),
             },
           }
-          if (!accept) return { ...updated, approval: 'rejected' as const }
+          if (specialLoanMembersRejected(updated)) {
+            return { ...updated, approval: 'rejected' as const }
+          }
           if (
             specialLoanMembersAccepted(updated) &&
             !d.settings.microfinance.loanApprovalLevels &&

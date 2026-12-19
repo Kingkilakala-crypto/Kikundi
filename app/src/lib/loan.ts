@@ -119,11 +119,28 @@ export function guarantorsDecided(loan: Loan): boolean {
   return Object.values(c).every((v) => v === 'accepted')
 }
 
-/** Special loans require acceptance from every member listed at application time. */
+export function specialLoanConsentReached(
+  consent: Loan['memberConsent'],
+  decision: 'accepted' | 'rejected',
+): boolean {
+  const votes = Object.values(consent ?? {})
+  if (votes.length === 0) return false
+  const requiredVotes = Math.ceil((votes.length * 3) / 5)
+  return votes.filter((vote) => vote === decision).length >= requiredVotes
+}
+
+/** Special loans need at least 60% acceptance from members listed at application time. */
 export function specialLoanMembersAccepted(loan: Loan): boolean {
   if (!loan.specialLoan) return true
-  const consent = loan.memberConsent
-  return !!consent && Object.keys(consent).length > 0 && Object.values(consent).every((v) => v === 'accepted')
+  return specialLoanConsentReached(loan.memberConsent, 'accepted')
+}
+
+export function specialLoanMembersRejected(loan: Loan): boolean {
+  return loan.specialLoan === true && specialLoanConsentReached(loan.memberConsent, 'rejected')
+}
+
+export function specialLoanConsentDecided(loan: Loan): boolean {
+  return !loan.specialLoan || specialLoanMembersAccepted(loan) || specialLoanMembersRejected(loan)
 }
 
 export function loanStage(loan: Loan, obligations: Obligation[] = []): LoanStage {

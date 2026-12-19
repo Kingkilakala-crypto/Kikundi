@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { Banknote, Check, Eye, History, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Banknote, Check, Eye, FileText, History, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
 import { useAuth, isElevated } from '@/lib/auth'
@@ -11,8 +11,9 @@ import {
   loanPrincipalOutstanding,
   loanStage,
   loanTotalDue,
+  specialLoanConsentReached,
 } from '@/lib/loan'
-import type { Loan } from '@/types'
+import type { Attachment, Loan } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -36,6 +37,16 @@ import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog, EmptyState, PageHeader } from '@/components/common'
 import { ExportMenu } from '@/components/ExportMenu'
 import { dateSlug, downloadCsv, downloadPdf } from '@/lib/exporters'
+
+function readPdfAttachment(file: File): Promise<Attachment> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () =>
+      resolve({ name: file.name, type: 'application/pdf', dataUrl: String(reader.result) })
+    reader.onerror = () => reject(new Error('Could not read the PDF'))
+    reader.readAsDataURL(file)
+  })
+}
 
 export const stageStyle: Record<string, string> = {
   active: 'bg-primary/10 text-primary border-primary/20',
@@ -75,6 +86,7 @@ export default function LoanApplications() {
   const [guarantorIds, setGuarantorIds] = useState<string[]>([])
   const [purpose, setPurpose] = useState('')
   const [markSpecialLoan, setMarkSpecialLoan] = useState(false)
+  const [applicationForm, setApplicationForm] = useState<Attachment | null>(null)
 
   const [historyLoan, setHistoryLoan] = useState<Loan | null>(null)
   const [toDelete, setToDelete] = useState<Loan | null>(null)
@@ -91,6 +103,7 @@ export default function LoanApplications() {
     setGuarantorIds([])
     setPurpose('')
     setMarkSpecialLoan(false)
+    setApplicationForm(null)
     setIssueOpen(true)
     setSearchParams({}, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -109,6 +122,7 @@ export default function LoanApplications() {
     setGuarantorIds([])
     setPurpose('')
     setMarkSpecialLoan(false)
+    setApplicationForm(null)
     setIssueOpen(true)
   }
 
@@ -122,6 +136,26 @@ export default function LoanApplications() {
     setPurpose(l.purpose)
     setGuarantorIds(l.guarantorIds ?? [])
     setMarkSpecialLoan(l.specialLoan ?? false)
+    setApplicationForm(l.applicationForm ?? null)
+  }
+
+  const onAttachApplicationForm = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (file.type !== 'application/pdf') {
+      toast.error('Only PDF files are allowed')
+      return
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error('PDF is too large — keep it under 4 MB')
+      return
+    }
+    try {
+      setApplicationForm(await readPdfAttachment(file))
+    } catch {
+      toast.error('Could not read the PDF')
+    }
   }
 
   const maxLoan = micro.maxLoanAmount > 0 ? micro.maxLoanAmount : 0
@@ -193,12 +227,18 @@ export default function LoanApplications() {
         guarantorConsent: consent,
         specialLoan,
         memberConsent,
+        applicationForm: applicationForm ?? undefined,
         approval,
       })
       toast.success('Loan application updated')
       setEditing(null)
     } else {
-      const approval = needsApproval || specialLoan ? ('pending' as const) : ('approved' as const)
+      const approval =
+        needsApproval ||
+        (specialLoan &&
+          (!specialLoanConsentReached(memberConsent, 'accepted') || guarantorIds.length > 0))
+          ? ('pending' as const)
+          : ('approved' as const)
       addLoan({
         memberId,
         principal: p,
@@ -210,10 +250,11 @@ export default function LoanApplications() {
         guarantorIds,
         specialLoan,
         memberConsent,
+        applicationForm: applicationForm ?? undefined,
       })
       toast.success(
         specialLoan
-          ? `Special loan application of ${fmtMoney(p)} submitted — waiting for every active member to accept`
+          ? `Special loan application of ${fmtMoney(p)} submitted — waiting for 60% of active members to accept or reject`
           : guarantorIds.length > 0
           ? `Application of ${fmtMoney(p)} sent to the guarantor${guarantorIds.length > 1 ? 's' : ''} first — it reaches approval after they accept`
           : needsApproval
@@ -226,6 +267,7 @@ export default function LoanApplications() {
     setPrincipal('')
     setPurpose('')
     setGuarantorIds([])
+    setApplicationForm(null)
   }
 
   // ---- export ----
@@ -343,7 +385,7 @@ export default function LoanApplications() {
 
                   {l.specialLoan && (
                     <div className="space-y-2 text-xs text-muted-foreground">
-                      <p>Member consent (required before loan approval):</p>
+                      <p>Member consent (60% acceptance required for approval; 60% rejection declines):</p>
                       <div className="flex flex-wrap gap-1.5">
                         {Object.entries(l.memberConsent ?? {}).map(([id, answer]) => (
                           <Badge
@@ -554,8 +596,8 @@ export default function LoanApplications() {
                     <span className="font-semibold">Mark as special loan</span>
                     <span className="mt-1 block text-xs text-muted-foreground">
                       {exceedsLimit
-                        ? 'The application will wait for every active member to accept before it can enter loan approval.'
-                        : 'Keep this application as a special loan and require every active member to accept it.'}
+                        ? 'The application needs 60% member acceptance to enter loan approval; 60% rejection declines it.'
+                        : 'Keep this as a special loan and require a 60% member acceptance threshold.'}
                     </span>
                   </span>
                 </label>
@@ -645,6 +687,32 @@ export default function LoanApplications() {
                   placeholder="e.g. Business stock"
                 />
               </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="l-application-form">Loan application form (PDF)</Label>
+              {applicationForm ? (
+                <div className="flex items-center gap-2 rounded-md border p-2 text-sm">
+                  <FileText className="size-5 shrink-0 text-muted-foreground" />
+                  <span className="flex-1 truncate">{applicationForm.name}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Remove application form"
+                    onClick={() => setApplicationForm(null)}
+                  >
+                    <X className="size-4" />
+                  </Button>
+                </div>
+              ) : (
+                <Input
+                  id="l-application-form"
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  onChange={onAttachApplicationForm}
+                />
+              )}
+              <p className="text-xs text-muted-foreground">PDF only, up to 4 MB.</p>
             </div>
             <div className="space-y-1 rounded-lg bg-secondary px-3 py-2.5 text-sm">
               <p>

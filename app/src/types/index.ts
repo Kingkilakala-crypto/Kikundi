@@ -46,6 +46,7 @@ export interface Loan {
   disbursedAt?: string // ISO date — set when the approved loan is paid out
   specialLoan?: boolean // above the member's combined loan limit; requires member consent
   memberConsent?: MemberConsent // keyed by active member id at application time
+  applicationForm?: Attachment // applicant's PDF loan form
   guarantorIds?: string[] // member ids, max from microfinance settings
   guarantorConsent?: GuarantorConsent // keyed by guarantor member id
   waivedInterest?: number // interest forgiven (member could not pay)

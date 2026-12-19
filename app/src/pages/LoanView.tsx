@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { AlertTriangle, ArrowLeft, ShieldCheck, UserRound } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Download, ShieldCheck, UserRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
 import { useAuth, isElevated } from '@/lib/auth'
@@ -154,6 +154,22 @@ export default function LoanView() {
           <Detail label="Repaid so far" value={<span className="nums">{fmtMoney(repaid)}</span>} />
         </CardContent>
       </Card>
+
+      {loan.applicationForm && (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle className="text-base">Loan application form</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3">
+            <p className="truncate text-sm text-muted-foreground">{loan.applicationForm.name}</p>
+            <Button asChild variant="outline">
+              <a href={loan.applicationForm.dataUrl} download={loan.applicationForm.name}>
+                <Download className="size-4" /> Download PDF
+              </a>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Recovery actions — overdue loan or inactive member */}
       {loan.badDebtAt ? (

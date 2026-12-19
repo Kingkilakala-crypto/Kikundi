@@ -14,7 +14,7 @@ import {
 import { useStore } from '@/lib/store'
 import { useAuth, isElevated } from '@/lib/auth'
 import { fmtDate, fmtMoney } from '@/lib/format'
-import { loanOutstanding, loanStatus } from '@/lib/loan'
+import { loanOutstanding, loanStatus, specialLoanMembersAccepted } from '@/lib/loan'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -36,6 +36,7 @@ export default function Dashboard() {
         (l) =>
           l.approval === 'pending' &&
           l.specialLoan &&
+          !specialLoanMembersAccepted(l) &&
           l.memberConsent?.[authMemberId] === 'pending',
       )
     : []
@@ -199,8 +200,8 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              These loan applications exceed the borrower's combined loan limit. They cannot enter
-              loan approval until every active member accepts.
+              These loan applications exceed the borrower's combined loan limit. At least 60% of
+              active members must accept for approval; 60% rejection declines the application.
             </p>
             {specialLoanRequests.map((l) => (
               <div

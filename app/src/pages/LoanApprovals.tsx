@@ -7,6 +7,7 @@ import {
   guarantorsDecided,
   loanInterest,
   loanTotalDue,
+  specialLoanConsentDecided,
   specialLoanMembersAccepted,
 } from '@/lib/loan'
 import { Badge } from '@/components/ui/badge'
@@ -38,7 +39,7 @@ export default function LoanApprovals() {
       specialLoanMembersAccepted(l),
   )
   const waitingForMembers = db.loans.filter(
-    (l) => l.approval === 'pending' && !specialLoanMembersAccepted(l),
+    (l) => l.approval === 'pending' && !specialLoanConsentDecided(l),
   )
   const waitingForGuarantors = db.loans.filter(
     (l) =>
@@ -58,7 +59,7 @@ export default function LoanApprovals() {
         <Card className="mb-6 border-orange-500/40 bg-orange-500/5">
           <CardContent className="pt-6">
             <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-orange-600">
-              <Hourglass className="size-4" /> Waiting for all members (
+              <Hourglass className="size-4" /> Waiting for 60% member consent (
               {waitingForMembers.length})
             </h2>
             <ul className="space-y-3">
@@ -90,8 +91,8 @@ export default function LoanApprovals() {
               ))}
             </ul>
             <p className="mt-3 text-xs text-muted-foreground">
-              These special loans are held here until every active member has accepted; they are
-              not available for approval yet.
+              A special loan enters this approval queue after at least 60% of active members accept.
+              It is rejected before approval if 60% reject it.
             </p>
           </CardContent>
         </Card>
