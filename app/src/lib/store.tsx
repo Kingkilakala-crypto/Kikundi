@@ -30,7 +30,13 @@ import {
   specialLoanMembersAccepted,
 } from '@/lib/loan'
 import { CLOUD_SESSION_REPLACED_EVENT, loadSession } from '@/lib/auth'
-import { cloudLoad, cloudSaveDebounced, cloudSessionValid, isCloudOn } from '@/lib/cloud'
+import {
+  cloudFlushPendingSave,
+  cloudLoad,
+  cloudSaveDebounced,
+  cloudSessionValid,
+  isCloudOn,
+} from '@/lib/cloud'
 import {
   dbKey,
   loadRegistry,
@@ -581,7 +587,7 @@ export interface Store {
   loadDefaultAccounts: () => void
   loadDemo: () => void
   resetAll: () => void
-  refresh: () => void // re-read data from local storage
+  refresh: () => Promise<void> // re-read data from local storage or cloud
   importDb: (raw: unknown) => boolean // restore from a backup file
 }
 
@@ -592,28 +598,48 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     () => loadSession()?.accountId ?? migrateLegacyDb() ?? loadRegistry()[0]?.id ?? '',
   )
   const [db, setDb] = useState<Database>(() => loadDb(accountId))
+  const [cloudReady, setCloudReady] = useState(() => {
+    const session = loadSession()
+    return !(
+      session?.cloudToken &&
+      isCloudOn() &&
+      session.accountId === accountId
+    )
+  })
 
   useEffect(() => {
-    if (!accountId) return
+    if (!accountId || !cloudReady) return
     localStorage.setItem(dbKey(accountId), JSON.stringify(db))
     // multi-device mode: every change also goes to the cloud (debounced)
     const session = loadSession()
     if (session?.cloudToken && session.accountId === accountId && isCloudOn()) {
       cloudSaveDebounced(session.cloudToken, db)
     }
-  }, [db, accountId])
+  }, [db, accountId, cloudReady])
 
   // multi-device mode: pull the latest shared data when the app starts
   useEffect(() => {
     const session = loadSession()
-    if (!session?.cloudToken || !isCloudOn()) return
+    if (!session?.cloudToken || !isCloudOn() || session.accountId !== accountId) return
+    let active = true
+    const initialDb = db
     cloudLoad(session.cloudToken)
       .then((r) => {
-        if (r) setDb(normalizeDb(r.data))
+        if (active && r) {
+          setDb((current) => (current === initialDb ? normalizeDb(r.data) : current))
+        }
       })
-      .catch(() => {})
+      .catch((error: unknown) => {
+        console.error('Could not load cloud data; using the local copy.', error)
+      })
+      .finally(() => {
+        if (active) setCloudReady(true)
+      })
+    return () => {
+      active = false
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [accountId])
 
   useEffect(() => {
     let active = true
@@ -760,7 +786,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => runEngines(), [])
+  useEffect(() => {
+    if (cloudReady) runEngines()
+  }, [cloudReady])
 
   const store = useMemo<Store>(() => ({
     db,
@@ -1665,17 +1693,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         admin: d.admin,
       })),
 
-    refresh: () => {
-      // multi-device mode: pull the latest shared data instead of the local copy
+    refresh: async () => {
+      const currentDb = db
       const session = loadSession()
-      if (session?.cloudToken && isCloudOn()) {
-        cloudLoad(session.cloudToken)
-          .then((r) => {
-            if (r) setDb(normalizeDb(r.data))
-          })
-          .catch(() => {})
+      if (session?.cloudToken && isCloudOn() && session.accountId === accountId) {
+        await cloudFlushPendingSave()
+        const r = await cloudLoad(session.cloudToken)
+        if (!r) throw new Error('Could not load data from cloud — sign in again and retry.')
+        setDb((current) =>
+          current === currentDb ? normalizeDb(r.data) : current,
+        )
       } else {
-        setDb(loadDb(accountId))
+        if (accountId) localStorage.setItem(dbKey(accountId), JSON.stringify(currentDb))
+        setDb((current) => (current === currentDb ? loadDb(accountId) : current))
       }
       runEngines()
     },

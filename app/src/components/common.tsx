@@ -40,8 +40,11 @@ export function PageHeader({
           title="Refresh data"
           aria-label="Refresh data"
           onClick={() => {
-            refresh()
-            toast.success('Data refreshed')
+            void refresh()
+              .then(() => toast.success('Data refreshed'))
+              .catch((error: unknown) =>
+                toast.error(error instanceof Error ? error.message : 'Could not refresh data'),
+              )
           }}
         >
           <RotateCw className="size-4" />

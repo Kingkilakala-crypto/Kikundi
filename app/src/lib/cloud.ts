@@ -163,15 +163,39 @@ export function cloudSave(token: string, data: Database): Promise<boolean> {
 // ---- debounced save: every local change reaches the cloud within ~2 seconds ----
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pending: { token: string; data: Database } | null = null
+let saveQueue: Promise<void> = Promise.resolve()
+
+function enqueueCloudSave(p: { token: string; data: Database }): Promise<void> {
+  const request = saveQueue.then(async () => {
+    const saved = await cloudSave(p.token, p.data)
+    if (!saved) throw new CloudError('Cloud rejected the save — sign in again and retry')
+  })
+  saveQueue = request.catch(() => {})
+  return request
+}
 
 export function cloudSaveDebounced(token: string, data: Database): void {
   pending = { token, data }
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
-    const p = pending
-    pending = null
-    if (p) cloudSave(p.token, p.data).catch(() => {})
+    saveTimer = null
+    void cloudFlushPendingSave().catch((error: unknown) => {
+      console.error('Could not save changes to the cloud.', error)
+    })
   }, 2000)
+}
+
+export async function cloudFlushPendingSave(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  while (pending) {
+    const p = pending
+    await enqueueCloudSave(p)
+    if (pending === p) pending = null
+  }
+  await saveQueue
 }
 
 export interface CloudMemberResult {
