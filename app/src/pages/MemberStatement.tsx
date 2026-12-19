@@ -21,6 +21,7 @@ import { EmptyState, PageHeader } from '@/components/common'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { NumInput } from '@/components/ui/num-input'
+import { Textarea } from '@/components/ui/textarea'
 import {
   Select,
   SelectContent,
@@ -31,7 +32,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from 'sonner'
-import type { Obligation } from '@/types'
+import type { LiabilityRemovalSelection, Obligation, ObligationKind } from '@/types'
 import { ExportMenu } from '@/components/ExportMenu'
 import { dateSlug, downloadCsv, downloadPdf } from '@/lib/exporters'
 import { stageStyle } from '@/pages/LoanApplications'
@@ -61,10 +62,20 @@ const LIAB_KINDS: { key: Obligation['kind']; label: string }[] = [
   { key: 'other', label: 'Other' },
 ]
 
+const LIABILITY_KIND_LABEL: Record<ObligationKind, string> = {
+  saving: 'Monthly saving',
+  contribution: 'Contribution',
+  fine: 'Fine',
+  penalty: 'Penalty',
+  interest: 'Loan interest',
+  loan: 'Loan balance',
+  other: 'Other',
+}
+
 export default function MemberStatement() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { db, payObligation, addObligation, deleteObligation, addPendingPayment } = useStore()
+  const { db, payObligation, addObligation, removeLiabilities, addPendingPayment } = useStore()
   const { role, memberId: authMemberId } = useAuth()
   const full = isElevated(role)
   const micro = db.settings.microfinance
@@ -84,7 +95,8 @@ export default function MemberStatement() {
   const [liabDesc, setLiabDesc] = useState('')
   const [liabAmount, setLiabAmount] = useState(0)
   const [liabRemoveOpen, setLiabRemoveOpen] = useState(false)
-  const [liabRemoveIds, setLiabRemoveIds] = useState<string[]>([])
+  const [liabRemoveSelections, setLiabRemoveSelections] = useState<LiabilityRemovalSelection[]>([])
+  const [liabRemoveReason, setLiabRemoveReason] = useState('')
   const [liabDate, setLiabDate] = useState(todayISO())
   const [loanLiabOpen, setLoanLiabOpen] = useState(false)
   const [loanLiabKind, setLoanLiabKind] = useState<'loan' | 'interest' | 'penalty'>('loan')
@@ -123,6 +135,30 @@ export default function MemberStatement() {
   const removableObligations = db.obligations.filter(
     (o) => o.memberId === id && o.paid === 0 && (o.penaltyPaid ?? 0) === 0,
   )
+  const removableLateFines = db.obligations.filter(
+    (o) =>
+      o.memberId === id &&
+      o.kind === 'saving' &&
+      obligationPenalty(o, micro, today) > 0,
+  )
+  const toggleRemovalSelection = (
+    selection: LiabilityRemovalSelection,
+    checked: boolean,
+  ) => {
+    setLiabRemoveSelections((current) => {
+      const exists = current.some(
+        (item) => item.type === selection.type && item.obligationId === selection.obligationId,
+      )
+      if (checked && !exists) return [...current, selection]
+      if (!checked) {
+        return current.filter(
+          (item) =>
+            item.type !== selection.type || item.obligationId !== selection.obligationId,
+        )
+      }
+      return current
+    })
+  }
   const searchedObligations = useMemo(() => {
     const q = liabSearch.trim().toLowerCase()
     if (!q) return memberObligations
@@ -603,9 +639,10 @@ export default function MemberStatement() {
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={removableObligations.length === 0}
+                    disabled={removableObligations.length + removableLateFines.length === 0}
                     onClick={() => {
-                      setLiabRemoveIds([])
+                      setLiabRemoveSelections([])
+                      setLiabRemoveReason('')
                       setLiabRemoveOpen(true)
                     }}
                   >
@@ -1181,7 +1218,10 @@ export default function MemberStatement() {
         open={liabRemoveOpen}
         onOpenChange={(open) => {
           setLiabRemoveOpen(open)
-          if (!open) setLiabRemoveIds([])
+          if (!open) {
+            setLiabRemoveSelections([])
+            setLiabRemoveReason('')
+          }
         }}
       >
         <DialogContent>
@@ -1189,28 +1229,70 @@ export default function MemberStatement() {
             <DialogTitle>Choose liabilities to remove — {member.name}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            Select one or more unpaid liabilities. Paid liabilities cannot be removed.
+            Select unpaid liabilities or late fines. Give a reason; each removal will be saved in
+            the financial report.
           </p>
           <div className="max-h-72 space-y-1 overflow-y-auto rounded-md border p-2">
             {removableObligations.map((o) => (
               <label
-                key={o.id}
+                key={`liability:${o.id}`}
                 className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-muted"
               >
                 <Checkbox
-                  checked={liabRemoveIds.includes(o.id)}
+                  checked={liabRemoveSelections.some(
+                    (item) => item.type === 'liability' && item.obligationId === o.id,
+                  )}
                   onCheckedChange={(checked) =>
-                    setLiabRemoveIds((current) =>
-                      checked === true
-                        ? [...current, o.id]
-                        : current.filter((id) => id !== o.id),
+                    toggleRemovalSelection(
+                      { type: 'liability', obligationId: o.id },
+                      checked === true,
                     )
                   }
                 />
-                <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="mr-2 text-muted-foreground">{LIABILITY_KIND_LABEL[o.kind]}</span>
+                  {o.label}
+                </span>
                 <span className="nums shrink-0">{fmtMoney(o.amount)}</span>
               </label>
             ))}
+            {removableLateFines.map((o) => {
+              const amount = obligationPenalty(o, micro, today)
+              return (
+                <label
+                  key={`latefine:${o.id}`}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-muted"
+                >
+                  <Checkbox
+                    checked={liabRemoveSelections.some(
+                      (item) => item.type === 'latefine' && item.obligationId === o.id,
+                    )}
+                    onCheckedChange={(checked) =>
+                      toggleRemovalSelection(
+                        { type: 'latefine', obligationId: o.id },
+                        checked === true,
+                      )
+                    }
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    <span className="mr-2 text-muted-foreground">Late fine</span>
+                    {o.label}
+                  </span>
+                  <span className="nums shrink-0">{fmtMoney(amount)}</span>
+                </label>
+              )
+            })}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="remove-liability-reason">Reason for removal *</Label>
+            <Textarea
+              id="remove-liability-reason"
+              value={liabRemoveReason}
+              onChange={(e) => setLiabRemoveReason(e.target.value)}
+              placeholder="Explain why this liability is being removed"
+              maxLength={500}
+              required
+            />
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setLiabRemoveOpen(false)}>
@@ -1219,16 +1301,18 @@ export default function MemberStatement() {
             <Button
               type="button"
               variant="destructive"
-              disabled={liabRemoveIds.length === 0}
+              disabled={liabRemoveSelections.length === 0 || !liabRemoveReason.trim()}
               onClick={() => {
-                const count = liabRemoveIds.length
-                liabRemoveIds.forEach(deleteObligation)
-                toast.success(`${count} ${count === 1 ? 'liability' : 'liabilities'} removed`)
-                setLiabRemoveIds([])
+                const error = removeLiabilities(liabRemoveSelections, liabRemoveReason)
+                if (error) {
+                  toast.error(error)
+                  return
+                }
+                toast.success('Selected liabilities removed and recorded')
                 setLiabRemoveOpen(false)
               }}
             >
-              Remove selected ({liabRemoveIds.length})
+              Remove selected ({liabRemoveSelections.length})
             </Button>
           </DialogFooter>
         </DialogContent>

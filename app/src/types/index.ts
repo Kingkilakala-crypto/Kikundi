@@ -253,7 +253,27 @@ export interface Obligation {
   paid: number // amount paid so far
   penaltyPaid?: number // late fine already paid on this obligation (kept visible, shown in black)
   lateFinePaidSeparately?: boolean // migration marker for payments that must not reduce the base amount
+  penaltyRemoved?: number // assessed late fine removed from the member's liability
   createdAt: string
+}
+
+export interface LiabilityRemovalSelection {
+  obligationId: string
+  type: 'liability' | 'latefine'
+}
+
+export interface LiabilityRemoval {
+  id: string
+  obligationId: string
+  memberId: string
+  memberName: string
+  kind: ObligationKind | 'latefine'
+  label: string
+  period: string
+  itemId?: string
+  amount: number
+  reason: string
+  removedAt: string
 }
 
 export type ContributionFrequency = 'monthly' | 'once'
@@ -287,6 +307,7 @@ export interface Database {
   obligations: Obligation[]
   contributions: CommunityContribution[]
   pendingPayments: PendingPayment[]
+  liabilityRemovals: LiabilityRemoval[]
   admin?: AdminAccount
 }
 

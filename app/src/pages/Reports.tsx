@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BookOpenCheck,
+  FileText,
   Landmark,
   Scale,
   TrendingUp,
@@ -69,6 +70,12 @@ const detailReports = [
     icon: AlertTriangle,
     title: 'Bad Debts',
     description: 'Loans written off as uncollectible, with amounts expensed to Bad Debts.',
+  },
+  {
+    to: '/reports/detail/removed-liabilities',
+    icon: FileText,
+    title: 'Removed Liabilities',
+    description: 'Liabilities and late fines removed from member balances, with removal reasons.',
   },
 ]
 

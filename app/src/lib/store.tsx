@@ -9,6 +9,8 @@ import type {
   GeneralSettings,
   InterestRate,
   JournalEntry,
+  LiabilityRemoval,
+  LiabilityRemovalSelection,
   Loan,
   Member,
   MicrofinanceSettings,
@@ -113,6 +115,7 @@ const emptyDb: Database = {
   obligations: [],
   contributions: [],
   pendingPayments: [],
+  liabilityRemovals: [],
 }
 
 /** The default chart of accounts materialized with fresh ids. */
@@ -555,6 +558,7 @@ export function normalizeDb(parsed: Partial<Database>): Database {
     obligations,
     contributions: parsed.contributions ?? [],
     pendingPayments: parsed.pendingPayments ?? [],
+    liabilityRemovals: parsed.liabilityRemovals ?? [],
     admin: parsed.admin,
   }
 }
@@ -625,7 +629,10 @@ export interface Store {
   deleteContribution: (id: string) => void
   payObligation: (obligationId: string, amount: number, date: string, depositAccountId?: string, asLateFine?: boolean, attachment?: Attachment) => void
   addObligation: (o: Omit<Obligation, 'id' | 'createdAt' | 'paid'>) => void
-  deleteObligation: (id: string) => void
+  removeLiabilities: (
+    selections: LiabilityRemovalSelection[],
+    reason: string,
+  ) => string | null
   addFinePayment: (memberId: string, amount: number, date: string, description: string, depositAccountId?: string) => void
   // payments recorded by normal members — they hit the books only after approval
   addPendingPayment: (p: Omit<PendingPayment, 'id' | 'createdAt'>) => void
@@ -808,6 +815,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           (o) => `${o.memberId}|${o.kind}|${o.period}|${o.itemId ?? ''}`,
         ),
       )
+      for (const removal of d.liabilityRemovals) {
+        if (removal.kind !== 'latefine') {
+          seen.add(`${removal.memberId}|${removal.kind}|${removal.period}|${removal.itemId ?? ''}`)
+        }
+      }
       const fresh: Obligation[] = []
       const minSaving = d.settings.microfinance.minSavingsAmount
       for (const m of active) {
@@ -1407,16 +1419,107 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         obligations: [...d.obligations, { ...o, id: uid(), paid: 0, createdAt: todayISO() }],
       })),
 
-    deleteObligation: (id) =>
-      setDb((d) => ({
-        ...d,
-        obligations: d.obligations.filter(
-          (o) =>
-            o.id !== id ||
-            o.paid > 0 ||
-            (o.penaltyPaid ?? 0) > 0,
-        ),
-      })),
+    removeLiabilities: (selections, reason) => {
+      const cleanReason = reason.trim()
+      if (!cleanReason) return 'Enter a reason for removing the selected liability.'
+      if (selections.length === 0) return 'Choose at least one liability to remove.'
+
+      const uniqueSelections = Array.from(
+        new Map(
+          selections.map((selection) => [
+            `${selection.type}:${selection.obligationId}`,
+            selection,
+          ]),
+        ).values(),
+      )
+      const today = todayISO()
+      for (const selection of uniqueSelections) {
+        const obligation = db.obligations.find((o) => o.id === selection.obligationId)
+        if (!obligation) return 'A selected liability no longer exists. Refresh and try again.'
+        if (selection.type === 'latefine') {
+          if (
+            obligation.kind !== 'saving' ||
+            obligationPenalty(obligation, db.settings.microfinance, today) <= 0
+          ) {
+            return 'A selected late fine is no longer due. Refresh and try again.'
+          }
+        } else if (obligation.paid > 0 || (obligation.penaltyPaid ?? 0) > 0) {
+          return 'Paid liabilities cannot be removed.'
+        }
+      }
+
+      setDb((d) => {
+        const removalKeys = new Set(
+          uniqueSelections.map((selection) => `${selection.type}:${selection.obligationId}`),
+        )
+        const removed: LiabilityRemoval[] = []
+        const deletedIds = new Set<string>()
+        const waivedFines = new Map<string, number>()
+
+        const addRemoval = (
+          obligation: Obligation,
+          kind: LiabilityRemoval['kind'],
+          amount: number,
+          label = obligation.label,
+        ) => {
+          removed.push({
+            id: uid(),
+            obligationId: obligation.id,
+            memberId: obligation.memberId,
+            memberName: d.members.find((m) => m.id === obligation.memberId)?.name ?? 'Unknown',
+            kind,
+            label,
+            period: obligation.period,
+            itemId: obligation.itemId,
+            amount,
+            reason: cleanReason,
+            removedAt: today,
+          })
+        }
+
+        for (const selection of uniqueSelections) {
+          const obligation = d.obligations.find((o) => o.id === selection.obligationId)
+          if (!obligation) continue
+          if (selection.type === 'latefine') {
+            const amount = obligationPenalty(obligation, d.settings.microfinance, today)
+            addRemoval(obligation, 'latefine', amount, `${obligation.label} — Late fine`)
+            waivedFines.set(
+              obligation.id,
+              (waivedFines.get(obligation.id) ?? 0) + amount,
+            )
+            continue
+          }
+
+          addRemoval(
+            obligation,
+            obligation.kind,
+            Math.max(0, obligation.amount - obligation.paid),
+          )
+          deletedIds.add(obligation.id)
+          const lateFine = obligationPenalty(obligation, d.settings.microfinance, today)
+          if (
+            lateFine > 0 &&
+            !removalKeys.has(`latefine:${obligation.id}`)
+          ) {
+            addRemoval(obligation, 'latefine', lateFine, `${obligation.label} — Late fine`)
+          }
+        }
+
+        return {
+          ...d,
+          obligations: d.obligations
+            .filter((o) => !deletedIds.has(o.id))
+            .map((o) => {
+              const removedPenalty = waivedFines.get(o.id)
+              return removedPenalty
+                ? { ...o, penaltyRemoved: (o.penaltyRemoved ?? 0) + removedPenalty }
+                : o
+            }),
+          liabilityRemovals: [...d.liabilityRemovals, ...removed],
+        }
+      })
+      return null
+    },
 
     addFinePayment: (memberId, amount, date, description, depositAccountId) =>
       setDb((d) => applyFinePayment(d, memberId, amount, date, description, depositAccountId)),
@@ -1730,6 +1833,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         obligations: [],
         contributions: [],
         pendingPayments: [],
+        liabilityRemovals: [],
         interestRates: [
           { id: uid(), name: 'Standard loan', rate: 5, minAmount: 0, maxAmount: 0, active: true, createdAt: t },
         ],

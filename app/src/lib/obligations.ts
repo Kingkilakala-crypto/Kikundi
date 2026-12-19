@@ -42,7 +42,9 @@ export function obligationPenalty(
   if (today <= deadline) return 0
   return Math.max(
     0,
-    Math.round((s.savingPenaltyPercent / 100) * unpaid) - (o.penaltyPaid ?? 0),
+    Math.round((s.savingPenaltyPercent / 100) * unpaid) -
+      (o.penaltyPaid ?? 0) -
+      (o.penaltyRemoved ?? 0),
   )
 }
 
