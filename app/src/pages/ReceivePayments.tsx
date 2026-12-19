@@ -186,7 +186,7 @@ export default function ReceivePayments() {
   const selectedObligation = db.obligations.find((o) => o.id === obligationId) ?? null
   const selectedPenalty =
     selectedObligation && payType !== 'fine'
-      ? obligationPenalty(selectedObligation, micro, today)
+      ? obligationPenalty(selectedObligation, micro, payType === 'latefine' ? date : today)
       : 0
 
   // receipts from the journal, grouped by payment (one payment = one row)
@@ -320,14 +320,11 @@ export default function ReceivePayments() {
     } else if (e0.refKind === 'obligation' && e0.refId) {
       const obl = db.obligations.find((o) => o.id === e0.refId)
       if (obl) {
-        pt =
-          obl.kind === 'fine'
-            ? 'fine'
-            : obl.kind === 'contribution'
-              ? 'contribution'
-              : obl.kind === 'other'
-                ? 'other'
-                : 'saving'
+        if (e0.lateFine) pt = 'latefine'
+        else if (obl.kind === 'fine') pt = 'fine'
+        else if (obl.kind === 'contribution') pt = 'contribution'
+        else if (obl.kind === 'other') pt = 'other'
+        else pt = 'saving'
         oId = obl.id
         mId = obl.memberId
       }
@@ -371,7 +368,8 @@ export default function ReceivePayments() {
   }
 
   const approve = (p: PendingPayment) => {
-    approvePendingPayment(p.id)
+    const error = approvePendingPayment(p.id)
+    if (error) return toast.error(error)
     toast.success(`Payment of ${fmtMoney(p.amount)} from ${memberName(p.memberId)} approved and posted`)
   }
 
@@ -384,6 +382,22 @@ export default function ReceivePayments() {
     }
     if (!Number.isFinite(a) || a <= 0) return toast.error('Amount must be positive')
     if (!date) return toast.error('Choose a date')
+    if (payType === 'latefine') {
+      if (!selectedObligation) return toast.error('Choose the saving whose late fine to pay')
+      const previousPayment = editingKey
+        ? receipts
+            .find((receipt) => receipt.key === editingKey)
+            ?.entries.filter(
+              (entry) => entry.lateFine && entry.refId === selectedObligation.id,
+            )
+            .reduce((sum, entry) => sum + entry.lines.reduce((total, line) => total + line.debit, 0), 0) ?? 0
+        : 0
+      const fineDue = selectedPenalty + previousPayment
+      if (fineDue <= 0) return toast.error('There is no late fine due for this saving')
+      if (a > fineDue) {
+        return toast.error(`Late fine due is ${fmtMoney(fineDue)}`)
+      }
+    }
     if (payType === 'loan' && !loanId) return toast.error('Choose a loan')
     if (payType !== 'loan' && !obligationId) {
       return toast.error(

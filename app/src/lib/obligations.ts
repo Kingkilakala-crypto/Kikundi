@@ -40,7 +40,10 @@ export function obligationPenalty(
   const periodEnd = new Date(y, m, 0)
   const deadline = addBusinessDays(periodEnd, s.savingPenaltyGraceDays, s.holidays ?? [])
   if (today <= deadline) return 0
-  return Math.round((s.savingPenaltyPercent / 100) * unpaid)
+  return Math.max(
+    0,
+    Math.round((s.savingPenaltyPercent / 100) * unpaid) - (o.penaltyPaid ?? 0),
+  )
 }
 
 export type ObligationStatus = 'Paid' | 'Partial' | 'Overdue' | 'Due'

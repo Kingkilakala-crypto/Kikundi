@@ -252,6 +252,7 @@ export interface Obligation {
   amount: number // base amount due
   paid: number // amount paid so far
   penaltyPaid?: number // late fine already paid on this obligation (kept visible, shown in black)
+  lateFinePaidSeparately?: boolean // migration marker for payments that must not reduce the base amount
   createdAt: string
 }
 

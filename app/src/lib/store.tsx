@@ -20,7 +20,7 @@ import type {
   ShareTransaction,
   StaffMember,
 } from '@/types'
-import { todayISO, uid } from '@/lib/format'
+import { fmtMoney, todayISO, uid } from '@/lib/format'
 import { DEFAULT_ACCOUNTS, LEGACY_TYPE_MAP } from '@/lib/accounting'
 import {
   guarantorsDecided,
@@ -29,6 +29,7 @@ import {
   loanOutstanding,
   specialLoanMembersAccepted,
 } from '@/lib/loan'
+import { obligationPenalty } from '@/lib/obligations'
 import { CLOUD_SESSION_REPLACED_EVENT, loadSession } from '@/lib/auth'
 import {
   cloudFlushPendingSave,
@@ -225,13 +226,25 @@ function applyObligationPayment(
 ): Database {
   const obl = d.obligations.find((o) => o.id === obligationId)
   if (!obl || amount <= 0) return d
+  const paymentAmount = asLateFine
+    ? Math.min(amount, obligationPenalty(obl, d.settings.microfinance, date))
+    : amount
+  if (paymentAmount <= 0) return d
   const member = d.members.find((m) => m.id === obl.memberId)
   const cash =
     d.accounts.find((a) => a.id === depositAccountId) ??
     findAccount(d, 'Cash on Hand', 'Cash and cash equivalents')
   let accounts = d.accounts
   let creditAcc: Account | undefined
-  if (obl.kind === 'saving') {
+  if (asLateFine) {
+    const res = ensureAccount(accounts, {
+      name: 'Penalty Income',
+      type: 'Other income',
+      parentName: 'Other Income',
+    })
+    accounts = res.accounts
+    creditAcc = res.account
+  } else if (obl.kind === 'saving') {
     creditAcc = findAccount(d, 'Member Savings', 'Current liabilities')
   } else if (obl.kind === 'contribution' && obl.itemId) {
     creditAcc =
@@ -275,8 +288,8 @@ function applyObligationPayment(
     memo: `${obl.label} — ${member?.name ?? 'member'}`,
     source: 'manual',
     lines: [
-      { account: cash, debit: amount, credit: 0 },
-      { account: creditAcc, debit: 0, credit: amount },
+      { account: cash, debit: paymentAmount, credit: 0 },
+      { account: creditAcc, debit: 0, credit: paymentAmount },
     ],
   })
   if (entry) {
@@ -293,8 +306,9 @@ function applyObligationPayment(
       o.id === obligationId
         ? {
             ...o,
-            paid: o.paid + amount,
-            penaltyPaid: asLateFine ? (o.penaltyPaid ?? 0) + amount : o.penaltyPaid,
+            paid: asLateFine ? o.paid : o.paid + paymentAmount,
+            penaltyPaid: asLateFine ? (o.penaltyPaid ?? 0) + paymentAmount : o.penaltyPaid,
+            lateFinePaidSeparately: true,
           }
         : o,
     ),
@@ -443,7 +457,7 @@ function reverseReceiptGroup(d: Database, entryIdOrGroupId: string): Database {
         o.id === e.refId
           ? {
               ...o,
-              paid: Math.max(0, o.paid - amt),
+              paid: e.lateFine ? o.paid : Math.max(0, o.paid - amt),
               penaltyPaid: e.lateFine ? Math.max(0, (o.penaltyPaid ?? 0) - amt) : o.penaltyPaid,
             }
           : o,
@@ -454,6 +468,62 @@ function reverseReceiptGroup(d: Database, entryIdOrGroupId: string): Database {
 }
 
 export function normalizeDb(parsed: Partial<Database>): Database {
+  let journal = parsed.journal ?? []
+  let accounts = (parsed.accounts ?? []).map(migrateAccount)
+  const legacyObligationIds = new Set(
+    (parsed.obligations ?? []).filter((o) => !o.lateFinePaidSeparately).map((o) => o.id),
+  )
+  const legacyLateFinePayments = new Map<string, number>()
+  for (const entry of journal) {
+    if (entry.refKind !== 'obligation' || !entry.refId || !entry.lateFine) continue
+    const amount = entry.lines.reduce((sum, line) => sum + line.debit, 0)
+    legacyLateFinePayments.set(
+      entry.refId,
+      (legacyLateFinePayments.get(entry.refId) ?? 0) + amount,
+    )
+  }
+  const legacyLateFineEntryIds = new Set(
+    journal
+      .filter(
+        (entry) =>
+          entry.refKind === 'obligation' &&
+          entry.refId &&
+          entry.lateFine &&
+          legacyObligationIds.has(entry.refId),
+      )
+      .map((entry) => entry.id),
+  )
+  if (legacyLateFineEntryIds.size > 0) {
+    const res = ensureAccount(accounts, {
+      name: 'Penalty Income',
+      type: 'Other income',
+      parentName: 'Other Income',
+    })
+    accounts = res.accounts
+    journal = journal.map((entry) =>
+      legacyLateFineEntryIds.has(entry.id)
+        ? {
+            ...entry,
+            lines: entry.lines.map((line) =>
+              line.credit > 0 ? { ...line, accountId: res.account.id } : line,
+            ),
+          }
+        : entry,
+    )
+  }
+  const obligations = (parsed.obligations ?? []).map((o) => {
+    if (o.lateFinePaidSeparately) return o
+    const legacyLateFinePaid = Math.max(
+      o.penaltyPaid ?? 0,
+      legacyLateFinePayments.get(o.id) ?? 0,
+    )
+    return {
+      ...o,
+      paid: Math.max(0, o.paid - legacyLateFinePaid),
+      penaltyPaid: Math.max(o.penaltyPaid ?? 0, legacyLateFinePaid),
+      lateFinePaidSeparately: true,
+    }
+  })
   return {
     // members saved before role-based access get the view-only 'member' role
     members: (parsed.members ?? []).map((m) => ({ ...m, role: m.role ?? 'member' })),
@@ -466,8 +536,8 @@ export function normalizeDb(parsed: Partial<Database>): Database {
         l.disbursedAt ?? ((l.approval ?? 'approved') === 'approved' ? l.issuedAt : undefined),
     })),
     staff: parsed.staff ?? [],
-    accounts: (parsed.accounts ?? []).map(migrateAccount),
-    journal: parsed.journal ?? [],
+    accounts,
+    journal,
     recurring: parsed.recurring ?? [],
     contacts: parsed.contacts ?? [],
     settings: {
@@ -482,7 +552,7 @@ export function normalizeDb(parsed: Partial<Database>): Database {
       })(),
     },
     interestRates: parsed.interestRates ?? [],
-    obligations: parsed.obligations ?? [],
+    obligations,
     contributions: parsed.contributions ?? [],
     pendingPayments: parsed.pendingPayments ?? [],
     admin: parsed.admin,
@@ -561,7 +631,7 @@ export interface Store {
   addPendingPayment: (p: Omit<PendingPayment, 'id' | 'createdAt'>) => void
   updatePendingPayment: (id: string, patch: Partial<Omit<PendingPayment, 'id' | 'createdBy' | 'createdAt'>>) => void
   deletePendingPayment: (id: string) => void // reject — the payment never reaches the books
-  approvePendingPayment: (id: string) => void // post it to the ledger/loans/liabilities
+  approvePendingPayment: (id: string) => string | null // post it to the ledger/loans/liabilities
   updateReceipt: (entryId: string, patch: { date?: string; amount?: number; memo?: string }) => void
   deleteReceipt: (entryId: string) => void
   replaceReceipt: (
@@ -1338,7 +1408,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })),
 
     deleteObligation: (id) =>
-      setDb((d) => ({ ...d, obligations: d.obligations.filter((o) => o.id !== id) })),
+      setDb((d) => ({
+        ...d,
+        obligations: d.obligations.filter(
+          (o) =>
+            o.id !== id ||
+            o.paid > 0 ||
+            (o.penaltyPaid ?? 0) > 0,
+        ),
+      })),
 
     addFinePayment: (memberId, amount, date, description, depositAccountId) =>
       setDb((d) => applyFinePayment(d, memberId, amount, date, description, depositAccountId)),
@@ -1358,7 +1436,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     deletePendingPayment: (id) =>
       setDb((d) => ({ ...d, pendingPayments: d.pendingPayments.filter((p) => p.id !== id) })),
 
-    approvePendingPayment: (id) =>
+    approvePendingPayment: (id) => {
+      const pendingPayment = db.pendingPayments.find((x) => x.id === id)
+      if (!pendingPayment) return 'Pending payment not found.'
+      if (pendingPayment.payType === 'latefine') {
+        const obligation = db.obligations.find((o) => o.id === pendingPayment.obligationId)
+        const due = obligation
+          ? obligationPenalty(obligation, db.settings.microfinance, pendingPayment.date)
+          : 0
+        if (pendingPayment.amount > due) {
+          return `Only ${fmtMoney(due)} remains due for this late fine. Edit or reject this payment.`
+        }
+      }
       setDb((d) => {
         const p = d.pendingPayments.find((x) => x.id === id)
         if (!p) return d
@@ -1378,7 +1467,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           )
         }
         return state
-      }),
+      })
+      return null
+    },
 
     updateReceipt: (entryId, patch) =>
       setDb((d) => {
@@ -1425,7 +1516,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             o.id === entry.refId
               ? {
                   ...o,
-                  paid: Math.max(0, o.paid + delta),
+                  paid: entry.lateFine ? o.paid : Math.max(0, o.paid + delta),
                   penaltyPaid: entry.lateFine
                     ? Math.max(0, (o.penaltyPaid ?? 0) + delta)
                     : o.penaltyPaid,
