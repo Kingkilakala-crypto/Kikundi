@@ -1,6 +1,16 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { ArrowLeft, ChevronLeft, ChevronRight, PieChart, HandCoins, Landmark, Trash2, Wallet } from 'lucide-react'
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  HandCoins,
+  Landmark,
+  Pencil,
+  PieChart,
+  Trash2,
+  Wallet,
+} from 'lucide-react'
 import { useStore } from '@/lib/store'
 import { useAuth, isElevated } from '@/lib/auth'
 import { fmtDate, fmtMoney, todayISO } from '@/lib/format'
@@ -75,7 +85,14 @@ const LIABILITY_KIND_LABEL: Record<ObligationKind, string> = {
 export default function MemberStatement() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { db, payObligation, addObligation, removeLiabilities, addPendingPayment } = useStore()
+  const {
+    db,
+    payObligation,
+    addObligation,
+    removeLiabilities,
+    editLiability,
+    addPendingPayment,
+  } = useStore()
   const { role, memberId: authMemberId } = useAuth()
   const full = isElevated(role)
   const micro = db.settings.microfinance
@@ -97,6 +114,11 @@ export default function MemberStatement() {
   const [liabRemoveOpen, setLiabRemoveOpen] = useState(false)
   const [liabRemoveSelections, setLiabRemoveSelections] = useState<LiabilityRemovalSelection[]>([])
   const [liabRemoveReason, setLiabRemoveReason] = useState('')
+  const [liabEditing, setLiabEditing] = useState<Obligation | null>(null)
+  const [liabEditLabel, setLiabEditLabel] = useState('')
+  const [liabEditAmount, setLiabEditAmount] = useState(0)
+  const [liabEditPeriod, setLiabEditPeriod] = useState('')
+  const [liabEditReason, setLiabEditReason] = useState('')
   const [liabDate, setLiabDate] = useState(todayISO())
   const [loanLiabOpen, setLoanLiabOpen] = useState(false)
   const [loanLiabKind, setLoanLiabKind] = useState<'loan' | 'interest' | 'penalty'>('loan')
@@ -723,6 +745,23 @@ export default function MemberStatement() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1">
+                            {full && o.paid === 0 && (o.penaltyPaid ?? 0) === 0 && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                title="Edit liability"
+                                aria-label={`Edit ${o.label}`}
+                                onClick={() => {
+                                  setLiabEditing(o)
+                                  setLiabEditLabel(o.label)
+                                  setLiabEditAmount(o.amount)
+                                  setLiabEditPeriod(o.period)
+                                  setLiabEditReason('')
+                                }}
+                              >
+                                <Pencil className="size-4" />
+                              </Button>
+                            )}
                             {st.balance > 0 && (
                               <Button
                                 size="sm"
@@ -1213,6 +1252,92 @@ export default function MemberStatement() {
               <Button type="submit">Add to balance</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={liabEditing !== null}
+        onOpenChange={(open) => {
+          if (!open) setLiabEditing(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit liability — {member.name}</DialogTitle>
+          </DialogHeader>
+          {liabEditing && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const error = editLiability(
+                  liabEditing.id,
+                  {
+                    label: liabEditLabel,
+                    amount: liabEditAmount,
+                    period: liabEditPeriod,
+                  },
+                  liabEditReason,
+                )
+                if (error) {
+                  toast.error(error)
+                  return
+                }
+                toast.success('Liability updated and recorded in the Audit Report')
+                setLiabEditing(null)
+              }}
+              className="space-y-4"
+            >
+              <p className="text-sm text-muted-foreground">
+                Only unpaid liabilities can be edited. The original and updated values will be
+                recorded in the Audit Report.
+              </p>
+              <div className="space-y-2">
+                <Label htmlFor="edit-liability-description">Description *</Label>
+                <Input
+                  id="edit-liability-description"
+                  value={liabEditLabel}
+                  onChange={(e) => setLiabEditLabel(e.target.value)}
+                  maxLength={200}
+                  required
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label>Amount (TZS) *</Label>
+                  <NumInput min="0" step="any" value={liabEditAmount} onValue={setLiabEditAmount} />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-liability-period">Period *</Label>
+                  <Input
+                    id="edit-liability-period"
+                    type="month"
+                    value={liabEditPeriod}
+                    onChange={(e) => setLiabEditPeriod(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-liability-reason">Reason for edit *</Label>
+                <Textarea
+                  id="edit-liability-reason"
+                  value={liabEditReason}
+                  onChange={(e) => setLiabEditReason(e.target.value)}
+                  placeholder="Explain why this liability is being edited"
+                  maxLength={500}
+                  required
+                />
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setLiabEditing(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={!liabEditReason.trim()}>
+                  Save changes
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
 

@@ -276,6 +276,30 @@ export interface LiabilityRemoval {
   removedAt: string
 }
 
+export type AuditAction = 'created' | 'updated' | 'deleted' | 'removed' | 'edited' | 'login' | 'logout'
+
+export interface AuditLog {
+  id: string
+  timestamp: string
+  actorId?: string
+  actorName: string
+  actorRole: string
+  action: AuditAction
+  entity: string
+  entityId?: string
+  target: string
+  details: string
+  reason?: string
+  amount?: number
+  sourceId?: string
+  memberId?: string
+  obligationKind?: ObligationKind
+  itemId?: string
+  previousPeriod?: string
+  before?: string
+  after?: string
+}
+
 export type ContributionFrequency = 'monthly' | 'once'
 
 export interface CommunityContribution {
@@ -308,6 +332,7 @@ export interface Database {
   contributions: CommunityContribution[]
   pendingPayments: PendingPayment[]
   liabilityRemovals: LiabilityRemoval[]
+  auditLogs: AuditLog[]
   admin?: AdminAccount
 }
 

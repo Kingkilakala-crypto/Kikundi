@@ -40,7 +40,7 @@ const emptySetup = {
 }
 
 export default function PasswordGate({ children }: { children: ReactNode }) {
-  const { db, setupGroup, accountId, switchAccount } = useStore()
+  const { db, setupGroup, accountId, switchAccount, recordAuthEvent } = useStore()
   const [session, setSession] = useState<StoredSession | null>(loadSession)
   const [mode, setMode] = useState<'login' | 'setup'>('login')
   const [phone, setPhone] = useState('')
@@ -61,7 +61,9 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handleSessionReplaced = () => {
-      if (!loadSession()?.cloudToken) return
+      const currentSession = loadSession()
+      if (!currentSession?.cloudToken) return
+      recordAuthEvent('logout', currentSession)
       clearSession()
       setSession(null)
       setMode('login')
@@ -72,7 +74,7 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
 
     window.addEventListener(CLOUD_SESSION_REPLACED_EVENT, handleSessionReplaced)
     return () => window.removeEventListener(CLOUD_SESSION_REPLACED_EVENT, handleSessionReplaced)
-  }, [])
+  }, [recordAuthEvent])
 
   if (session) {
     const member = session.memberId
@@ -88,6 +90,7 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
               ? (db.admin?.fullName ?? 'Admin')
               : (member?.name ?? 'Member'),
           logout: () => {
+            recordAuthEvent('logout', session)
             clearSession()
             setSession(null)
             setMode('login')
@@ -129,6 +132,7 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
       if (target.accountId !== accountId) switchAccount(target.accountId)
       saveSession(s)
       setSession(s)
+      recordAuthEvent('login', s)
     }
     const hash = await sha256(password)
     // admin login — phone + password from the group account created on the setup page
@@ -204,6 +208,7 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
       saveSession(s)
       switchAccount(res.account_id) // reloads from the cache written above
       setSession(s)
+      recordAuthEvent('login', s)
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Cannot reach the cloud server.')
     }
@@ -284,6 +289,7 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
     const s: StoredSession = { role: 'master', accountId: id }
     saveSession(s)
     setSession(s)
+    recordAuthEvent('login', s)
     setChecking(false)
   }
 
@@ -354,6 +360,7 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
       saveSession(s)
       switchAccount(res.account_id)
       setSession(s)
+      recordAuthEvent('login', s)
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Cannot reach the cloud server.')
     }

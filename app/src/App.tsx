@@ -27,7 +27,7 @@ import IncomeStatement from '@/pages/IncomeStatement'
 import GeneralLedger from '@/pages/GeneralLedger'
 import CashFlow from '@/pages/CashFlow'
 import BadDebts from '@/pages/BadDebts'
-import RemovedLiabilities from '@/pages/RemovedLiabilities'
+import AuditReport from '@/pages/AuditReport'
 import GeneralSettings from '@/pages/GeneralSettings'
 import MicrofinanceSettings from '@/pages/MicrofinanceSettings'
 
@@ -74,7 +74,8 @@ export default function App() {
           <Route path="/reports/detail/general-ledger" element={<GeneralLedger />} />
           <Route path="/reports/detail/cash-flow" element={<CashFlow />} />
           <Route path="/reports/detail/bad-debts" element={<BadDebts />} />
-          <Route path="/reports/detail/removed-liabilities" element={<RemovedLiabilities />} />
+          <Route path="/reports/detail/audit" element={<RequireFull><AuditReport /></RequireFull>} />
+          <Route path="/reports/detail/removed-liabilities" element={<Navigate to="/reports/detail/audit" replace />} />
           <Route path="/reports/summary/balance-sheet" element={<BalanceSheet variant="summary" />} />
           <Route path="/reports/summary/income-statement" element={<IncomeStatement variant="summary" />} />
           <Route path="/reports/summary/cash-flow" element={<CashFlow variant="summary" />} />

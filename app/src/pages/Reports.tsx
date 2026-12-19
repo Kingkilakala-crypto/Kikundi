@@ -72,10 +72,10 @@ const detailReports = [
     description: 'Loans written off as uncollectible, with amounts expensed to Bad Debts.',
   },
   {
-    to: '/reports/detail/removed-liabilities',
+    to: '/reports/detail/audit',
     icon: FileText,
-    title: 'Removed Liabilities',
-    description: 'Liabilities and late fines removed from member balances, with removal reasons.',
+    title: 'Audit Report',
+    description: 'System activity by user, including liability edits and removals, saved-data changes, and sign-ins.',
   },
 ]
 

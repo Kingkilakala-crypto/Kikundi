@@ -1,8 +1,19 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react'
 import type {
   Account,
   AdminAccount,
   Attachment,
+  AuditLog,
   CommunityContribution,
   Contact,
   Database,
@@ -32,7 +43,7 @@ import {
   specialLoanMembersAccepted,
 } from '@/lib/loan'
 import { obligationPenalty } from '@/lib/obligations'
-import { CLOUD_SESSION_REPLACED_EVENT, loadSession } from '@/lib/auth'
+import { CLOUD_SESSION_REPLACED_EVENT, loadSession, ROLE_LABELS, type StoredSession } from '@/lib/auth'
 import {
   cloudFlushPendingSave,
   cloudLoad,
@@ -116,6 +127,7 @@ const emptyDb: Database = {
   contributions: [],
   pendingPayments: [],
   liabilityRemovals: [],
+  auditLogs: [],
 }
 
 /** The default chart of accounts materialized with fresh ids. */
@@ -527,6 +539,8 @@ export function normalizeDb(parsed: Partial<Database>): Database {
       lateFinePaidSeparately: true,
     }
   })
+  const liabilityRemovals = parsed.liabilityRemovals ?? []
+  const auditLogs = Array.isArray(parsed.auditLogs) ? parsed.auditLogs : []
   return {
     // members saved before role-based access get the view-only 'member' role
     members: (parsed.members ?? []).map((m) => ({ ...m, role: m.role ?? 'member' })),
@@ -558,9 +572,142 @@ export function normalizeDb(parsed: Partial<Database>): Database {
     obligations,
     contributions: parsed.contributions ?? [],
     pendingPayments: parsed.pendingPayments ?? [],
-    liabilityRemovals: parsed.liabilityRemovals ?? [],
+    liabilityRemovals,
+    auditLogs,
     admin: parsed.admin,
   }
+}
+
+function auditActor(db: Database, session = loadSession()) {
+  if (!session) return { actorId: undefined, actorName: 'System', actorRole: 'System' }
+  const member = session.memberId
+    ? db.members.find((item) => item.id === session.memberId)
+    : undefined
+  return {
+    actorId: session.memberId ?? 'admin',
+    actorName: session.role === 'master' ? db.admin?.fullName ?? 'Admin' : member?.name ?? 'Member',
+    actorRole: ROLE_LABELS[session.role],
+  }
+}
+
+type AuditLogInput = Omit<AuditLog, 'id' | 'timestamp' | 'actorId' | 'actorName' | 'actorRole'>
+
+function createAuditLog(
+  db: Database,
+  event: AuditLogInput,
+  session?: StoredSession | null,
+): AuditLog {
+  return {
+    id: uid(),
+    timestamp: new Date().toISOString(),
+    ...auditActor(db, session === undefined ? loadSession() : session),
+    ...event,
+  }
+}
+
+function mergeAuditLogs(...lists: AuditLog[][]): AuditLog[] {
+  const entries = new Map<string, AuditLog>()
+  for (const list of lists) {
+    for (const entry of list) entries.set(entry.id, entry)
+  }
+  return [...entries.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+}
+
+function auditTarget<T extends { id: string }>(label: string, item: T): string {
+  const named = item as T & {
+    name?: unknown
+    label?: unknown
+    purpose?: unknown
+    reference?: unknown
+    memo?: unknown
+  }
+  const name = named.name ?? named.label ?? named.purpose ?? named.reference ?? named.memo
+  return name ? `${label}: ${String(name)}` : `${label}: ${item.id}`
+}
+
+function auditDataChanges(
+  before: Database,
+  after: Database,
+  session: StoredSession | null = loadSession(),
+): AuditLog[] {
+  const collections = [
+    ['members', 'Member'],
+    ['shares', 'Share transaction'],
+    ['loans', 'Loan'],
+    ['staff', 'Staff member'],
+    ['accounts', 'Account'],
+    ['journal', 'Journal entry'],
+    ['recurring', 'Recurring template'],
+    ['contacts', 'Contact'],
+    ['interestRates', 'Interest rate'],
+    ['obligations', 'Liability'],
+    ['contributions', 'Contribution'],
+    ['pendingPayments', 'Pending payment'],
+  ] as const
+  const events: AuditLog[] = []
+  const create = (event: AuditLogInput) => createAuditLog(before, event, session)
+  for (const [key, label] of collections) {
+    const previous = before[key] as unknown as Array<{ id: string }>
+    const current = after[key] as unknown as Array<{ id: string }>
+    const previousById = new Map(previous.map((item) => [item.id, item]))
+    const currentById = new Map(current.map((item) => [item.id, item]))
+    for (const item of current) {
+      const old = previousById.get(item.id)
+      if (!old) {
+        events.push(create({
+          action: 'created',
+          entity: label,
+          entityId: item.id,
+          target: auditTarget(label, item),
+          details: `Created ${auditTarget(label, item)}`,
+        }))
+      } else if (JSON.stringify(old) !== JSON.stringify(item)) {
+        events.push(create({
+          action: 'updated',
+          entity: label,
+          entityId: item.id,
+          target: auditTarget(label, item),
+          details: `Updated ${auditTarget(label, item)}`,
+        }))
+      }
+    }
+    for (const item of previous) {
+      if (!currentById.has(item.id)) {
+        events.push(create({
+          action: 'deleted',
+          entity: label,
+          entityId: item.id,
+          target: auditTarget(label, item),
+          details: `Deleted ${auditTarget(label, item)}`,
+        }))
+      }
+    }
+  }
+  if (JSON.stringify(before.settings.general) !== JSON.stringify(after.settings.general)) {
+    events.push(create({
+      action: 'updated',
+      entity: 'General settings',
+      target: 'General settings',
+      details: 'Updated general settings',
+    }))
+  }
+  if (JSON.stringify(before.settings.microfinance) !== JSON.stringify(after.settings.microfinance)) {
+    events.push(create({
+      action: 'updated',
+      entity: 'Microfinance settings',
+      target: 'Microfinance settings',
+      details: 'Updated microfinance settings',
+    }))
+  }
+  if (JSON.stringify(before.admin) !== JSON.stringify(after.admin)) {
+    events.push(create({
+      action: 'updated',
+      entity: 'Administrator account',
+      target: 'Administrator account',
+      details: 'Updated administrator account',
+    }))
+  }
+  return events
 }
 
 function loadDb(accountId: string): Database {
@@ -577,6 +724,7 @@ function loadDb(accountId: string): Database {
 export interface Store {
   db: Database
   accountId: string // the group account currently loaded
+  recordAuthEvent: (action: 'login' | 'logout', session: StoredSession) => void
   switchAccount: (accountId: string) => void // load another registered group's data
   addMember: (m: Omit<Member, 'id'>) => string // returns the new member id
   updateMember: (id: string, patch: Partial<Member>) => void
@@ -633,6 +781,11 @@ export interface Store {
     selections: LiabilityRemovalSelection[],
     reason: string,
   ) => string | null
+  editLiability: (
+    id: string,
+    patch: { label: string; amount: number; period: string },
+    reason: string,
+  ) => string | null
   addFinePayment: (memberId: string, amount: number, date: string, description: string, depositAccountId?: string) => void
   // payments recorded by normal members — they hit the books only after approval
   addPendingPayment: (p: Omit<PendingPayment, 'id' | 'createdAt'>) => void
@@ -674,7 +827,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [accountId, setAccountId] = useState(
     () => loadSession()?.accountId ?? migrateLegacyDb() ?? loadRegistry()[0]?.id ?? '',
   )
-  const [db, setDb] = useState<Database>(() => loadDb(accountId))
+  const [db, setDbState] = useState<Database>(() => loadDb(accountId))
+  const setDb: Dispatch<SetStateAction<Database>> = useCallback(
+    (action) => {
+      const session = loadSession()
+      setDbState((current) => {
+        const next = typeof action === 'function' ? action(current) : action
+        if (next === current) return current
+        const normalized = { ...next, auditLogs: next.auditLogs ?? current.auditLogs ?? [] }
+        if (normalized.auditLogs.length > current.auditLogs.length) return normalized
+        const events = auditDataChanges(current, normalized, session)
+        return events.length > 0
+          ? { ...normalized, auditLogs: [...current.auditLogs, ...events] }
+          : normalized
+      })
+    },
+    [],
+  )
   const [cloudReady, setCloudReady] = useState(() => {
     const session = loadSession()
     return !(
@@ -703,7 +872,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     cloudLoad(session.cloudToken)
       .then((r) => {
         if (active && r) {
-          setDb((current) => (current === initialDb ? normalizeDb(r.data) : current))
+          const loaded = normalizeDb(r.data)
+          setDbState((current) =>
+            current === initialDb
+              ? { ...loaded, auditLogs: mergeAuditLogs(current.auditLogs, loaded.auditLogs) }
+              : current,
+          )
         }
       })
       .catch((error: unknown) => {
@@ -750,8 +924,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // Post due recurring journal entries + generate mandatory monthly obligations.
   // Runs once per app start and again on every manual data refresh.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const runEngines = () => {
+  const runEngines = useCallback(() => {
     setDb((d) => {
       if (d.recurring.length === 0) return d
       const today = todayISO()
@@ -820,6 +993,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           seen.add(`${removal.memberId}|${removal.kind}|${removal.period}|${removal.itemId ?? ''}`)
         }
       }
+      for (const event of d.auditLogs) {
+        if (
+          event.action === 'edited' &&
+          event.entity === 'Liability' &&
+          event.memberId &&
+          event.obligationKind &&
+          event.previousPeriod
+        ) {
+          seen.add(
+            `${event.memberId}|${event.obligationKind}|${event.previousPeriod}|${event.itemId ?? ''}`,
+          )
+        }
+      }
       const fresh: Obligation[] = []
       const minSaving = d.settings.microfinance.minSavingsAmount
       for (const m of active) {
@@ -865,20 +1051,55 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (fresh.length === 0) return d
       return { ...d, obligations: [...d.obligations, ...fresh] }
     })
-  }
+  }, [setDb])
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (cloudReady) runEngines()
-  }, [cloudReady])
+  }, [cloudReady, runEngines])
 
   const store = useMemo<Store>(() => ({
     db,
     accountId,
+    recordAuthEvent: (action, session) => {
+      const event = {
+        action,
+        entity: 'Session',
+        entityId: session.memberId ?? 'admin',
+        details: action === 'login' ? 'Successful login' : 'Logged out',
+      } as const
+      if (action === 'logout') {
+        const log = createAuditLog(
+          db,
+          { ...event, target: auditActor(db, session).actorName },
+          session,
+        )
+        const updated = { ...db, auditLogs: mergeAuditLogs(db.auditLogs, [log]) }
+        setDbState((current) => ({
+          ...current,
+          auditLogs: mergeAuditLogs(current.auditLogs, [log]),
+        }))
+        if (accountId) localStorage.setItem(dbKey(accountId), JSON.stringify(updated))
+        if (session.cloudToken && session.accountId === accountId && isCloudOn()) {
+          cloudSaveDebounced(session.cloudToken, updated)
+          void cloudFlushPendingSave().catch((error: unknown) => {
+            console.error('Could not save the logout audit event to the cloud.', error)
+          })
+        }
+        return
+      }
+      setDbState((current) => {
+        const log = createAuditLog(
+          current,
+          { ...event, target: auditActor(current, session).actorName },
+          session,
+        )
+        return { ...current, auditLogs: [...current.auditLogs, log] }
+      })
+    },
 
     switchAccount: (id) => {
       setAccountId(id)
-      setDb(loadDb(id))
+      setDbState(loadDb(id))
     },
 
     addMember: (m) => {
@@ -1448,6 +1669,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      const session = loadSession()
       setDb((d) => {
         const removalKeys = new Set(
           uniqueSelections.map((selection) => `${selection.type}:${selection.obligationId}`),
@@ -1505,6 +1727,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        const auditEvents = removed.map((item) => {
+          const obligation = d.obligations.find((o) => o.id === item.obligationId)
+          return createAuditLog(
+            d,
+            {
+              action: 'removed',
+              entity: 'Liability',
+              entityId: item.obligationId,
+              target: `${item.kind === 'latefine' ? 'Late fine' : item.kind} — ${item.label}`,
+              details: `Removed ${item.label} (${fmtMoney(item.amount)})`,
+              reason: cleanReason,
+              amount: item.amount,
+              sourceId: item.id,
+              memberId: item.memberId,
+              obligationKind: obligation?.kind,
+              itemId: item.itemId,
+            },
+            session,
+          )
+        })
+
         return {
           ...d,
           obligations: d.obligations
@@ -1516,6 +1759,100 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 : o
             }),
           liabilityRemovals: [...d.liabilityRemovals, ...removed],
+          auditLogs: [...d.auditLogs, ...auditEvents],
+        }
+      })
+      return null
+    },
+
+    editLiability: (id, patch, reason) => {
+      const cleanReason = reason.trim()
+      const cleanLabel = patch.label.trim()
+      if (!cleanReason) return 'Enter a reason for editing the liability.'
+      if (cleanReason.length > 500) return 'The reason cannot exceed 500 characters.'
+      if (!cleanLabel) return 'Enter a liability description.'
+      if (!Number.isFinite(patch.amount) || patch.amount <= 0) {
+        return 'Enter an amount greater than zero.'
+      }
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(patch.period)) {
+        return 'Choose a valid liability period.'
+      }
+      const obligation = db.obligations.find((item) => item.id === id)
+      if (!obligation) return 'This liability no longer exists. Refresh and try again.'
+      if (obligation.loanId) return 'Edit loan-linked liabilities from the loan record.'
+      if (obligation.paid > 0 || (obligation.penaltyPaid ?? 0) > 0) {
+        return 'Only unpaid liabilities can be edited.'
+      }
+      const needsUniquePeriod = obligation.kind === 'saving' || obligation.kind === 'contribution'
+      if (
+        needsUniquePeriod &&
+        db.obligations.some(
+          (item) =>
+            item.id !== id &&
+            item.memberId === obligation.memberId &&
+            item.kind === obligation.kind &&
+            item.period === patch.period &&
+            item.itemId === obligation.itemId,
+        )
+      ) {
+        return 'Another liability of this type already exists for that member and period.'
+      }
+      if (
+        cleanLabel === obligation.label &&
+        patch.amount === obligation.amount &&
+        patch.period === obligation.period
+      ) {
+        return 'No liability changes were made.'
+      }
+
+      const before = `Description: ${obligation.label}; Amount: ${fmtMoney(obligation.amount)}; Period: ${obligation.period}`
+      const after = `Description: ${cleanLabel}; Amount: ${fmtMoney(patch.amount)}; Period: ${patch.period}`
+      const session = loadSession()
+      setDb((d) => {
+        const current = d.obligations.find((item) => item.id === id)
+        if (
+          !current ||
+          current.paid > 0 ||
+          (current.penaltyPaid ?? 0) > 0 ||
+          current.loanId ||
+          ((current.kind === 'saving' || current.kind === 'contribution') &&
+            d.obligations.some(
+              (item) =>
+                item.id !== id &&
+                item.memberId === current.memberId &&
+                item.kind === current.kind &&
+                item.period === patch.period &&
+                item.itemId === current.itemId,
+            ))
+        ) {
+          return d
+        }
+        const auditEvent = createAuditLog(
+          d,
+          {
+            action: 'edited',
+            entity: 'Liability',
+            entityId: id,
+            target: `Liability — ${current.label}`,
+            details: 'Edited unpaid liability',
+            reason: cleanReason,
+            memberId: current.memberId,
+            obligationKind: current.kind,
+            itemId: current.itemId,
+            previousPeriod: current.period,
+            before,
+            after,
+          },
+          session,
+        )
+        return {
+          ...d,
+          obligations: d.obligations.map((item) =>
+            item.id === id
+              ? { ...item, label: cleanLabel, amount: patch.amount, period: patch.period }
+              : item,
+          ),
+          auditLogs: [...d.auditLogs, auditEvent],
         }
       })
       return null
@@ -1834,6 +2171,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         contributions: [],
         pendingPayments: [],
         liabilityRemovals: [],
+        auditLogs: db.auditLogs,
         interestRates: [
           { id: uid(), name: 'Standard loan', rate: 5, minAmount: 0, maxAmount: 0, active: true, createdAt: t },
         ],
@@ -1869,7 +2207,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const id = newAccountId()
       registerAccount({ id, name: general.orgName, createdAt: todayISO() })
       setAccountId(id)
-      setDb({
+      setDbState({
         ...freshDb(),
         settings: {
           general: { ...DEFAULT_GENERAL_SETTINGS, ...general },
@@ -1884,6 +2222,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // keep the admin account and group identity so nobody is locked out
       setDb((d) => ({
         ...freshDb(),
+        auditLogs: d.auditLogs,
         settings: { general: d.settings.general, microfinance: DEFAULT_MICRO_SETTINGS },
         admin: d.admin,
       })),
@@ -1895,12 +2234,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await cloudFlushPendingSave()
         const r = await cloudLoad(session.cloudToken)
         if (!r) throw new Error('Could not load data from cloud — sign in again and retry.')
-        setDb((current) =>
-          current === currentDb ? normalizeDb(r.data) : current,
+        const loaded = normalizeDb(r.data)
+        setDbState((current) =>
+          current === currentDb
+            ? { ...loaded, auditLogs: mergeAuditLogs(current.auditLogs, loaded.auditLogs) }
+            : current,
         )
       } else {
         if (accountId) localStorage.setItem(dbKey(accountId), JSON.stringify(currentDb))
-        setDb((current) => (current === currentDb ? loadDb(accountId) : current))
+        setDbState((current) => (current === currentDb ? loadDb(accountId) : current))
       }
       runEngines()
     },
@@ -1913,13 +2255,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (!candidate || typeof candidate !== 'object' || !Array.isArray(candidate.accounts)) {
           return false
         }
-        setDb(normalizeDb(candidate))
+        const imported = normalizeDb(candidate)
+        const importEvent = createAuditLog(db, {
+          action: 'updated',
+          entity: 'Database backup',
+          target: 'Database backup',
+          details: 'Imported a database backup',
+        })
+        setDb({
+          ...imported,
+          auditLogs: mergeAuditLogs(db.auditLogs, imported.auditLogs, [importEvent]),
+        })
         return true
       } catch {
         return false
       }
     },
-  }), [db, accountId])
+  }), [db, accountId, runEngines, setDb])
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
 }
