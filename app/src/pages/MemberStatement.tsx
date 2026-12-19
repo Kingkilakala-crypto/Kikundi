@@ -746,7 +746,9 @@ export default function MemberStatement() {
                 {(() => {
                   const mine = searchedObligations
                   const stats = mine.map((o) => obligationStatus(o, micro, today))
-                  const tPenalty = stats.reduce((s, x) => s + x.penalty, 0)
+                  const tPenalty =
+                    stats.reduce((s, x) => s + x.penalty, 0) +
+                    mine.reduce((s, o) => s + (o.penaltyPaid ?? 0), 0)
                   const tPaid = mine.reduce((s, o) => s + o.paid, 0)
                   const tBalance = stats.reduce((s, x) => s + x.balance, 0)
                   return (
