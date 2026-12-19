@@ -5,7 +5,13 @@ import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
 import { useAuth, isElevated } from '@/lib/auth'
 import { fmtDate, fmtMoney, todayISO } from '@/lib/format'
-import { loanDueDate, loanInterest, loanStage, loanTotalDue } from '@/lib/loan'
+import {
+  loanDueDate,
+  loanInterest,
+  loanPrincipalOutstanding,
+  loanStage,
+  loanTotalDue,
+} from '@/lib/loan'
 import type { Loan } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -36,6 +42,7 @@ export const stageStyle: Record<string, string> = {
   overdue: 'bg-destructive/10 text-destructive border-destructive/20',
   'bad debt': 'bg-red-500/15 text-red-700 border-red-500/40',
   completed: 'bg-secondary text-muted-foreground border-border',
+  'awaiting member consent': 'bg-orange-500/10 text-orange-600 border-orange-500/30',
   'awaiting guarantors': 'bg-purple-500/10 text-purple-600 border-purple-500/30',
   'pending approval': 'bg-amber-500/10 text-amber-600 border-amber-500/30',
   'awaiting disbursement': 'bg-blue-500/10 text-blue-600 border-blue-500/30',
@@ -67,6 +74,7 @@ export default function LoanApplications() {
   const [issuedAt, setIssuedAt] = useState(todayISO())
   const [guarantorIds, setGuarantorIds] = useState<string[]>([])
   const [purpose, setPurpose] = useState('')
+  const [markSpecialLoan, setMarkSpecialLoan] = useState(false)
 
   const [historyLoan, setHistoryLoan] = useState<Loan | null>(null)
   const [toDelete, setToDelete] = useState<Loan | null>(null)
@@ -82,6 +90,7 @@ export default function LoanApplications() {
     setPrincipal('')
     setGuarantorIds([])
     setPurpose('')
+    setMarkSpecialLoan(false)
     setIssueOpen(true)
     setSearchParams({}, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -90,6 +99,10 @@ export default function LoanApplications() {
   const memberName = (id: string) => db.members.find((m) => m.id === id)?.name ?? 'Unknown'
   const memberSavings = (id: string) =>
     db.shares.filter((s) => s.memberId === id).reduce((sum, s) => sum + s.shares * s.pricePerShare, 0)
+  const memberLoanExposure = (id: string) =>
+    db.loans
+      .filter((l) => l.memberId === id && l.id !== editing?.id)
+      .reduce((sum, l) => sum + loanPrincipalOutstanding(l), 0)
 
   const openAdd = () => {
     setEditing(null)
@@ -97,6 +110,7 @@ export default function LoanApplications() {
     setPrincipal('')
     setGuarantorIds([])
     setPurpose('')
+    setMarkSpecialLoan(false)
     setIssueOpen(true)
   }
 
@@ -109,11 +123,15 @@ export default function LoanApplications() {
     setIssuedAt(l.issuedAt)
     setPurpose(l.purpose)
     setGuarantorIds(l.guarantorIds ?? [])
+    setMarkSpecialLoan(l.specialLoan ?? false)
   }
 
   const maxLoan = micro.maxLoanMultiple > 0 && memberId
     ? micro.maxLoanMultiple * memberSavings(memberId)
     : 0
+  const currentExposure = memberId ? memberLoanExposure(memberId) : 0
+  const availableLoan = maxLoan > 0 ? Math.max(0, maxLoan - currentExposure) : 0
+  const exceedsLimit = maxLoan > 0 && Number(principal) > 0 && currentExposure + Number(principal) > maxLoan
 
   const preview = useMemo(() => {
     const p = Number(principal) || 0
@@ -138,11 +156,21 @@ export default function LoanApplications() {
         `At least ${micro.minGuarantors} guarantor${micro.minGuarantors === 1 ? '' : 's'} required per loan — select ${micro.minGuarantors - guarantorIds.length} more`,
       )
     }
-    if (maxLoan > 0 && p > maxLoan) {
-      return toast.error(
-        `Maximum loan for this member is ${fmtMoney(maxLoan)} (${micro.maxLoanMultiple} × savings)`,
-      )
+    const overLimit = maxLoan > 0 && currentExposure + p > maxLoan
+    if (overLimit && !markSpecialLoan) {
+      return toast.error("This application exceeds the member's combined loan limit. Mark it as a special loan to request member consent.")
     }
+    const specialLoan =
+      overLimit
+        ? markSpecialLoan
+        : Boolean(editing?.specialLoan && editing.memberId === memberId && markSpecialLoan)
+    const memberConsent = specialLoan
+      ? Object.fromEntries(
+          db.members
+            .filter((m) => m.active)
+            .map((m) => [m.id, m.id === memberId ? ('accepted' as const) : ('pending' as const)]),
+        )
+      : undefined
     if (editing) {
       // keep each kept guarantor's answer; newly chosen guarantors start as pending
       const consent = editing.guarantorConsent
@@ -152,6 +180,12 @@ export default function LoanApplications() {
         : guarantorIds.length > 0
           ? Object.fromEntries(guarantorIds.map((g) => [g, 'pending' as const]))
           : undefined
+      const approval =
+        specialLoan ||
+        needsApproval ||
+        Boolean(consent && !Object.values(consent).every((answer) => answer === 'accepted'))
+          ? 'pending'
+          : 'approved'
       updateLoan(editing.id, {
         memberId,
         principal: p,
@@ -161,14 +195,30 @@ export default function LoanApplications() {
         purpose: purpose.trim(),
         guarantorIds,
         guarantorConsent: consent,
+        specialLoan,
+        memberConsent,
+        approval,
       })
       toast.success('Loan application updated')
       setEditing(null)
     } else {
-      const approval = needsApproval ? ('pending' as const) : ('approved' as const)
-      addLoan({ memberId, principal: p, monthlyRate: r, termMonths: t, issuedAt, purpose: purpose.trim(), approval, guarantorIds })
+      const approval = needsApproval || specialLoan ? ('pending' as const) : ('approved' as const)
+      addLoan({
+        memberId,
+        principal: p,
+        monthlyRate: r,
+        termMonths: t,
+        issuedAt,
+        purpose: purpose.trim(),
+        approval,
+        guarantorIds,
+        specialLoan,
+        memberConsent,
+      })
       toast.success(
-        guarantorIds.length > 0
+        specialLoan
+          ? `Special loan application of ${fmtMoney(p)} submitted — waiting for every active member to accept`
+          : guarantorIds.length > 0
           ? `Application of ${fmtMoney(p)} sent to the guarantor${guarantorIds.length > 1 ? 's' : ''} first — it reaches approval after they accept`
           : needsApproval
             ? `Loan application of ${fmtMoney(p)} submitted for ${memberName(memberId)} — waiting for approval`
@@ -252,7 +302,14 @@ export default function LoanApplications() {
                 <CardContent className="space-y-4 pt-6">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="font-bold">{memberName(l.memberId)}</p>
+                      <p className="flex flex-wrap items-center gap-2 font-bold">
+                        {memberName(l.memberId)}
+                        {l.specialLoan && (
+                          <Badge variant="outline" className="border-orange-500/30 text-orange-600">
+                            Special loan
+                          </Badge>
+                        )}
+                      </p>
                       <p className="text-xs text-muted-foreground">
                         {l.purpose || 'General loan'} · applied {fmtDate(l.issuedAt)} · due{' '}
                         {fmtDate(loanDueDate(l).toISOString())}
@@ -285,6 +342,30 @@ export default function LoanApplications() {
                           </Badge>
                         )
                       })}
+                    </div>
+                  )}
+
+                  {l.specialLoan && (
+                    <div className="space-y-2 text-xs text-muted-foreground">
+                      <p>Member consent (required before loan approval):</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Object.entries(l.memberConsent ?? {}).map(([id, answer]) => (
+                          <Badge
+                            key={id}
+                            variant="outline"
+                            className={
+                              answer === 'accepted'
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600'
+                                : answer === 'rejected'
+                                  ? 'border-red-500/30 bg-red-500/10 text-red-600'
+                                  : 'border-amber-500/30 bg-amber-500/10 text-amber-600'
+                            }
+                          >
+                            {memberName(id)}
+                            {answer === 'accepted' ? ' ✓' : answer === 'rejected' ? ' ✗' : ' (waiting)'}
+                          </Badge>
+                        ))}
+                      </div>
                     </div>
                   )}
 
@@ -457,11 +538,32 @@ export default function LoanApplications() {
                 placeholder="e.g. 500000"
               />
               {maxLoan > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  Maximum for this member:{' '}
-                  <span className="nums font-semibold">{fmtMoney(maxLoan)}</span> (
-                  {micro.maxLoanMultiple} × savings of {fmtMoney(memberSavings(memberId))})
-                </p>
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <p>
+                    Combined loan limit: <span className="nums font-semibold">{fmtMoney(maxLoan)}</span>{' '}
+                    ({micro.maxLoanMultiple} × savings of {fmtMoney(memberSavings(memberId))})
+                  </p>
+                  <p>
+                    Existing outstanding principal: <span className="nums">{fmtMoney(currentExposure)}</span>
+                    {' · '}Available: <span className="nums">{fmtMoney(availableLoan)}</span>
+                  </p>
+                </div>
+              )}
+              {(exceedsLimit || (editing?.specialLoan && editing.memberId === memberId)) && (
+                <label className="flex cursor-pointer items-start gap-2 rounded-md border border-orange-500/40 bg-orange-500/5 p-3 text-sm">
+                  <Checkbox
+                    checked={markSpecialLoan}
+                    onCheckedChange={(checked) => setMarkSpecialLoan(checked === true)}
+                  />
+                  <span>
+                    <span className="font-semibold">Mark as special loan</span>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {exceedsLimit
+                        ? 'The application will wait for every active member to accept before it can enter loan approval.'
+                        : 'Keep this application as a special loan and require every active member to accept it.'}
+                    </span>
+                  </span>
+                </label>
               )}
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

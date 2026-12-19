@@ -3,7 +3,12 @@ import { toast } from 'sonner'
 import { useStore } from '@/lib/store'
 import { useAuth, isElevated } from '@/lib/auth'
 import { fmtDate, fmtMoney } from '@/lib/format'
-import { guarantorsDecided, loanInterest, loanTotalDue } from '@/lib/loan'
+import {
+  guarantorsDecided,
+  loanInterest,
+  loanTotalDue,
+  specialLoanMembersAccepted,
+} from '@/lib/loan'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -26,9 +31,20 @@ export default function LoanApprovals() {
     db.shares.filter((s) => s.memberId === id).reduce((sum, s) => sum + s.shares * s.pricePerShare, 0)
 
   // applications reach this queue only after every guarantor has accepted
-  const pending = db.loans.filter((l) => l.approval === 'pending' && guarantorsDecided(l))
+  const pending = db.loans.filter(
+    (l) =>
+      l.approval === 'pending' &&
+      guarantorsDecided(l) &&
+      specialLoanMembersAccepted(l),
+  )
+  const waitingForMembers = db.loans.filter(
+    (l) => l.approval === 'pending' && !specialLoanMembersAccepted(l),
+  )
   const waitingForGuarantors = db.loans.filter(
-    (l) => l.approval === 'pending' && !guarantorsDecided(l),
+    (l) =>
+      l.approval === 'pending' &&
+      specialLoanMembersAccepted(l) &&
+      !guarantorsDecided(l),
   )
 
   return (
@@ -37,6 +53,49 @@ export default function LoanApprovals() {
         title="Loan Approval"
         description="Review loan applications submitted by members and approve or reject them."
       />
+
+      {waitingForMembers.length > 0 && (
+        <Card className="mb-6 border-orange-500/40 bg-orange-500/5">
+          <CardContent className="pt-6">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-orange-600">
+              <Hourglass className="size-4" /> Waiting for all members (
+              {waitingForMembers.length})
+            </h2>
+            <ul className="space-y-3">
+              {waitingForMembers.map((l) => (
+                <li key={l.id} className="space-y-1.5 text-sm">
+                  <div className="font-medium">
+                    {memberName(l.memberId)} · {l.purpose || 'General loan'} ·{' '}
+                    <span className="nums">{fmtMoney(l.principal)}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(l.memberConsent ?? {}).map(([id, answer]) => (
+                      <Badge
+                        key={id}
+                        variant="outline"
+                        className={
+                          answer === 'accepted'
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600'
+                            : answer === 'rejected'
+                              ? 'border-red-500/30 bg-red-500/10 text-red-600'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-600'
+                        }
+                      >
+                        {memberName(id)}
+                        {answer === 'accepted' ? ' ✓' : answer === 'rejected' ? ' ✗' : ' (waiting)'}
+                      </Badge>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs text-muted-foreground">
+              These special loans are held here until every active member has accepted; they are
+              not available for approval yet.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {waitingForGuarantors.length > 0 && (
         <Card className="mb-6">

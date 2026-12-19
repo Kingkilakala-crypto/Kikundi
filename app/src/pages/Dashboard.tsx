@@ -21,7 +21,7 @@ import { Badge } from '@/components/ui/badge'
 import { EmptyState, PageHeader } from '@/components/common'
 
 export default function Dashboard() {
-  const { db, loadDemo, respondGuarantor } = useStore()
+  const { db, loadDemo, respondGuarantor, respondSpecialLoan } = useStore()
   const { role, memberId: authMemberId } = useAuth()
   const full = isElevated(role)
 
@@ -29,6 +29,14 @@ export default function Dashboard() {
   const guarantorRequests = authMemberId
     ? db.loans.filter(
         (l) => l.approval === 'pending' && l.guarantorConsent?.[authMemberId] === 'pending',
+      )
+    : []
+  const specialLoanRequests = authMemberId
+    ? db.loans.filter(
+        (l) =>
+          l.approval === 'pending' &&
+          l.specialLoan &&
+          l.memberConsent?.[authMemberId] === 'pending',
       )
     : []
   const requesterName = (id: string) =>
@@ -173,6 +181,59 @@ export default function Dashboard() {
                     }}
                   >
                     <X className="size-4" /> Reject
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {specialLoanRequests.length > 0 && (
+        <Card className="mb-6 border-orange-500/40 bg-orange-500/5">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Users className="size-5 text-orange-600" /> Special loan member consent (
+              {specialLoanRequests.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              These loan applications exceed the borrower's combined loan limit. They cannot enter
+              loan approval until every active member accepts.
+            </p>
+            {specialLoanRequests.map((l) => (
+              <div
+                key={l.id}
+                className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">{requesterName(l.memberId)}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {l.purpose || 'General loan'} ·{' '}
+                    <span className="nums">{fmtMoney(l.principal)}</span> · {l.monthlyRate}% ×{' '}
+                    {l.termMonths} months · applied {fmtDate(l.issuedAt)}
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      respondSpecialLoan(l.id, authMemberId!, true)
+                      toast.success('You accepted the special loan application')
+                    }}
+                  >
+                    <Check className="size-4" /> Accept
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      respondSpecialLoan(l.id, authMemberId!, false)
+                      toast.success('You declined the special loan application')
+                    }}
+                  >
+                    <X className="size-4" /> Decline
                   </Button>
                 </div>
               </div>

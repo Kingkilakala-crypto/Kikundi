@@ -32,6 +32,7 @@ export type LoanApproval = 'pending' | 'approved' | 'rejected'
 /** Each guarantor's answer to a loan application — the application reaches the
  *  approval queue only after every guarantor has accepted. */
 export type GuarantorConsent = Record<string, 'pending' | 'accepted' | 'rejected'>
+export type MemberConsent = Record<string, 'pending' | 'accepted' | 'rejected'>
 
 export interface Loan {
   id: string
@@ -43,6 +44,8 @@ export interface Loan {
   purpose: string
   approval: LoanApproval // applications wait for approval before becoming active loans
   disbursedAt?: string // ISO date — set when the approved loan is paid out
+  specialLoan?: boolean // above the member's combined loan limit; requires member consent
+  memberConsent?: MemberConsent // keyed by active member id at application time
   guarantorIds?: string[] // member ids, max from microfinance settings
   guarantorConsent?: GuarantorConsent // keyed by guarantor member id
   waivedInterest?: number // interest forgiven (member could not pay)

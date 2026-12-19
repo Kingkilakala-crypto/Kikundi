@@ -13,6 +13,13 @@ export function loanRepaid(loan: Loan): number {
   return loan.repayments.reduce((sum, r) => sum + r.amount, 0)
 }
 
+/** Outstanding principal, excluding interest and loans that were rejected or written off. */
+export function loanPrincipalOutstanding(loan: Loan): number {
+  if (loan.approval === 'rejected' || loan.badDebtAt) return 0
+  const principalPaid = Math.max(0, loanRepaid(loan) - loanInterest(loan))
+  return Math.max(0, loan.principal - principalPaid)
+}
+
 /**
  * Unpaid balances of liabilities (added loan balance / interest / penalty)
  * that were linked to this loan from the member statement.
@@ -96,6 +103,7 @@ export function loanStatus(loan: Loan, obligations: Obligation[] = []): LoanStat
 /** Full lifecycle stage of a loan, from application to completion. */
 export type LoanStage =
   | 'bad debt'
+  | 'awaiting member consent'
   | 'awaiting guarantors'
   | 'pending approval'
   | 'rejected'
@@ -111,9 +119,17 @@ export function guarantorsDecided(loan: Loan): boolean {
   return Object.values(c).every((v) => v === 'accepted')
 }
 
+/** Special loans require acceptance from every member listed at application time. */
+export function specialLoanMembersAccepted(loan: Loan): boolean {
+  if (!loan.specialLoan) return true
+  const consent = loan.memberConsent
+  return !!consent && Object.keys(consent).length > 0 && Object.values(consent).every((v) => v === 'accepted')
+}
+
 export function loanStage(loan: Loan, obligations: Obligation[] = []): LoanStage {
   if (loan.badDebtAt) return 'bad debt'
   if (loan.approval === 'pending') {
+    if (!specialLoanMembersAccepted(loan)) return 'awaiting member consent'
     return guarantorsDecided(loan) ? 'pending approval' : 'awaiting guarantors'
   }
   if (loan.approval === 'rejected') return 'rejected'

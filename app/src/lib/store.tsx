@@ -22,7 +22,13 @@ import type {
 } from '@/types'
 import { todayISO, uid } from '@/lib/format'
 import { DEFAULT_ACCOUNTS, LEGACY_TYPE_MAP } from '@/lib/accounting'
-import { loanInterestDue, loanLatePenalty, loanOutstanding } from '@/lib/loan'
+import {
+  guarantorsDecided,
+  loanInterestDue,
+  loanLatePenalty,
+  loanOutstanding,
+  specialLoanMembersAccepted,
+} from '@/lib/loan'
 import { CLOUD_SESSION_REPLACED_EVENT, loadSession } from '@/lib/auth'
 import { cloudLoad, cloudSaveDebounced, cloudSessionValid, isCloudOn } from '@/lib/cloud'
 import {
@@ -500,6 +506,7 @@ export interface Store {
   deleteShareTx: (id: string) => void // removes the record and its auto-posted SHR journal entry
   addLoan: (l: Omit<Loan, 'id' | 'repayments'>) => void
   respondGuarantor: (loanId: string, memberId: string, accept: boolean) => void
+  respondSpecialLoan: (loanId: string, memberId: string, accept: boolean) => void
   addRepayment: (loanId: string, r: Omit<Repayment, 'id'>, depositAccountId?: string, attachment?: Attachment) => void
   updateLoan: (id: string, patch: Partial<Loan>) => void
   updateDisbursedLoan: (
@@ -941,15 +948,53 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...d,
         loans: d.loans.map((l) => {
           if (l.id !== loanId || !l.guarantorConsent || !(memberId in l.guarantorConsent)) return l
+          const guarantorConsent = {
+            ...l.guarantorConsent,
+            [memberId]: accept ? ('accepted' as const) : ('rejected' as const),
+          }
+          const updated = { ...l, guarantorConsent }
           return {
+            // one rejection is enough to reject the whole application
+            ...updated,
+            approval: !accept
+              ? 'rejected'
+              : !d.settings.microfinance.loanApprovalLevels &&
+                  specialLoanMembersAccepted(updated) &&
+                  guarantorsDecided(updated)
+                ? 'approved'
+                : l.approval,
+          }
+        }),
+      })),
+
+    respondSpecialLoan: (loanId, memberId, accept) =>
+      setDb((d) => ({
+        ...d,
+        loans: d.loans.map((l) => {
+          if (
+            l.id !== loanId ||
+            !l.specialLoan ||
+            !l.memberConsent ||
+            l.memberConsent[memberId] !== 'pending'
+          ) {
+            return l
+          }
+          const updated = {
             ...l,
-            guarantorConsent: {
-              ...l.guarantorConsent,
+            memberConsent: {
+              ...l.memberConsent,
               [memberId]: accept ? ('accepted' as const) : ('rejected' as const),
             },
-            // one rejection is enough to reject the whole application
-            approval: accept ? l.approval : ('rejected' as const),
           }
+          if (!accept) return { ...updated, approval: 'rejected' as const }
+          if (
+            specialLoanMembersAccepted(updated) &&
+            !d.settings.microfinance.loanApprovalLevels &&
+            guarantorsDecided(updated)
+          ) {
+            return { ...updated, approval: 'approved' as const }
+          }
+          return updated
         }),
       })),
 
@@ -965,7 +1010,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     approveLoan: (id) =>
       setDb((d) => ({
         ...d,
-        loans: d.loans.map((l) => (l.id === id ? { ...l, approval: 'approved' } : l)),
+        loans: d.loans.map((l) =>
+          l.id === id &&
+          l.approval === 'pending' &&
+          specialLoanMembersAccepted(l) &&
+          guarantorsDecided(l)
+            ? { ...l, approval: 'approved' }
+            : l,
+        ),
       })),
 
     rejectLoan: (id) =>
